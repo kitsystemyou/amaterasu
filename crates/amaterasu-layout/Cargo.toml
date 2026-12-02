@@ -1,0 +1,9 @@
+[package]
+name = "amaterasu-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust Flexbox layout engine with Per-Monitor DPI v2 scaling for Amaterasu"
+
+[dependencies]
+amaterasu-core = { path = "../amaterasu-core" }

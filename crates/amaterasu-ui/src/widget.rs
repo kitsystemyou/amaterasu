@@ -1,0 +1,402 @@
+use std::rc::Rc;
+
+use amaterasu_core::{
+    A11yProps, A11yRole, Backdrop, Edges, HotkeySpec, Size, ThemeMode, TrayIconSpec, WindowSpec,
+};
+use amaterasu_layout::{AlignItems, Dimension, FlexDirection, JustifyContent, LayoutStyle};
+
+/// Stable unique identifier assigned to a mounted native control node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeId(pub u64);
+
+impl NodeId {
+    pub fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// User-supplied reconciliation key for preserving native control identity across reorders.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WidgetKey(pub String);
+
+/// Native control種類 mapped to Win32 / Headless widgets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetKind {
+    Container,
+    Label,
+    Button,
+    TextInput,
+    Checkbox,
+    ListView,
+    Spacer,
+    Divider,
+}
+
+impl WidgetKind {
+    /// Returns the default UI Automation accessibility role for this widget kind.
+    pub fn a11y_role(self) -> A11yRole {
+        match self {
+            WidgetKind::Container => A11yRole::Container,
+            WidgetKind::Label => A11yRole::Label,
+            WidgetKind::Button => A11yRole::Button,
+            WidgetKind::TextInput => A11yRole::TextInput,
+            WidgetKind::Checkbox => A11yRole::Checkbox,
+            WidgetKind::ListView => A11yRole::List,
+            WidgetKind::Spacer => A11yRole::Spacer,
+            WidgetKind::Divider => A11yRole::Separator,
+        }
+    }
+}
+
+/// Comparable native property snapshot sent to platform backends during reconciliation.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NativeProps {
+    pub text: String,
+    pub placeholder: String,
+    pub checked: bool,
+    pub items: Vec<String>,
+    pub selected_index: Option<usize>,
+    pub disabled: bool,
+    pub a11y: A11yProps,
+}
+
+impl NativeProps {
+    /// Returns the accessible name announced by screen readers, falling back to `text`.
+    pub fn effective_a11y_label(&self) -> Option<&str> {
+        if let Some(label) = self.a11y.label.as_deref() {
+            Some(label)
+        } else if !self.text.is_empty() {
+            Some(&self.text)
+        } else if !self.placeholder.is_empty() {
+            Some(&self.placeholder)
+        } else {
+            None
+        }
+    }
+}
+
+/// UI event callbacks attached to a [`ViewNode`].
+#[derive(Clone, Default)]
+pub struct EventHandlers {
+    pub on_click: Option<Rc<dyn Fn()>>,
+    pub on_change: Option<Rc<dyn Fn(&str)>>,
+    pub on_toggle: Option<Rc<dyn Fn(bool)>>,
+    pub on_select: Option<Rc<dyn Fn(usize)>>,
+}
+
+/// Declarative widget tree node.
+#[derive(Clone)]
+pub struct ViewNode {
+    pub key: Option<WidgetKey>,
+    pub kind: WidgetKind,
+    pub props: NativeProps,
+    pub style: LayoutStyle,
+    pub handlers: EventHandlers,
+    pub children: Vec<ViewNode>,
+}
+
+impl ViewNode {
+    /// Creates a new node of the specified [`WidgetKind`].
+    pub fn new(kind: WidgetKind) -> Self {
+        Self {
+            key: None,
+            kind,
+            props: NativeProps::default(),
+            style: LayoutStyle::default(),
+            handlers: EventHandlers::default(),
+            children: Vec::new(),
+        }
+    }
+
+    /// Assigns a stable reconciliation key.
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(WidgetKey(key.into()));
+        self
+    }
+
+    /// Replaces the entire Flexbox [`LayoutStyle`].
+    pub fn style(mut self, style: LayoutStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Sets uniform inner padding in DIPs.
+    pub fn padding(mut self, value: f32) -> Self {
+        self.style.padding = Edges::all(value);
+        self
+    }
+
+    /// Sets explicit edge padding in DIPs.
+    pub fn padding_edges(mut self, padding: Edges) -> Self {
+        self.style.padding = padding;
+        self
+    }
+
+    /// Sets uniform outer margin in DIPs.
+    pub fn margin(mut self, value: f32) -> Self {
+        self.style.margin = Edges::all(value);
+        self
+    }
+
+    /// Sets spacing between child nodes in DIPs.
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.style.gap = gap;
+        self
+    }
+
+    /// Sets a fixed width in DIPs.
+    pub fn width(mut self, width: f32) -> Self {
+        self.style.width = Dimension::Px(width);
+        self
+    }
+
+    /// Sets a percentage width relative to the parent container.
+    pub fn width_percent(mut self, percent: f32) -> Self {
+        self.style.width = Dimension::Percent(percent);
+        self
+    }
+
+    /// Sets a fixed height in DIPs.
+    pub fn height(mut self, height: f32) -> Self {
+        self.style.height = Dimension::Px(height);
+        self
+    }
+
+    /// Sets minimum width and height constraints in DIPs.
+    pub fn min_size(mut self, min_width: f32, min_height: f32) -> Self {
+        self.style.min_width = min_width;
+        self.style.min_height = min_height;
+        self
+    }
+
+    /// Sets Flexbox `flex-grow` factor.
+    pub fn flex_grow(mut self, grow: f32) -> Self {
+        self.style.flex_grow = grow;
+        self
+    }
+
+    /// Sets main-axis alignment.
+    pub fn justify_content(mut self, justify: JustifyContent) -> Self {
+        self.style.justify_content = justify;
+        self
+    }
+
+    /// Sets cross-axis alignment.
+    pub fn align_items(mut self, align: AlignItems) -> Self {
+        self.style.align_items = align;
+        self
+    }
+
+    /// Sets placeholder text (for `TextInput`).
+    pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.props.placeholder = placeholder.into();
+        self
+    }
+
+    /// Sets the selected item index (for `ListView`).
+    pub fn selected(mut self, index: Option<usize>) -> Self {
+        self.props.selected_index = index;
+        self
+    }
+
+    /// Sets the explicit UI Automation accessible name.
+    pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
+        self.props.a11y.label = Some(label.into());
+        self
+    }
+
+    /// Sets the UI Automation accessible description.
+    pub fn a11y_description(mut self, description: impl Into<String>) -> Self {
+        self.props.a11y.description = Some(description.into());
+        self
+    }
+
+    /// Sets keyboard tab traversal order.
+    pub fn tab_index(mut self, tab_index: i32) -> Self {
+        self.props.a11y.tab_index = Some(tab_index);
+        self
+    }
+
+    /// Enables or disables user interaction with this control.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.props.disabled = disabled;
+        self.props.a11y.disabled = disabled;
+        self
+    }
+
+    /// Attaches a click handler (for `Button`).
+    pub fn on_click(mut self, handler: impl Fn() + 'static) -> Self {
+        self.handlers.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    /// Attaches a text change handler (for `TextInput`).
+    pub fn on_change(mut self, handler: impl Fn(&str) + 'static) -> Self {
+        self.handlers.on_change = Some(Rc::new(handler));
+        self
+    }
+
+    /// Attaches a toggle handler (for `Checkbox`).
+    pub fn on_toggle(mut self, handler: impl Fn(bool) + 'static) -> Self {
+        self.handlers.on_toggle = Some(Rc::new(handler));
+        self
+    }
+
+    /// Attaches a selection handler (for `ListView`).
+    pub fn on_select(mut self, handler: impl Fn(usize) + 'static) -> Self {
+        self.handlers.on_select = Some(Rc::new(handler));
+        self
+    }
+
+    /// Appends a single child node.
+    pub fn child(mut self, child: ViewNode) -> Self {
+        self.children.push(child);
+        self
+    }
+
+    /// Appends multiple child nodes.
+    pub fn children<I>(mut self, children: I) -> Self
+    where
+        I: IntoIterator<Item = ViewNode>,
+    {
+        self.children.extend(children);
+        self
+    }
+
+    /// Computes intrinsic DIP dimensions for layout measurement.
+    pub(crate) fn intrinsic_size(&self) -> Size {
+        let text_width = (self.props.text.chars().count() as f32 * 8.0).max(48.0);
+        match self.kind {
+            WidgetKind::Container => Size::ZERO,
+            WidgetKind::Label => Size::new(text_width, 24.0),
+            WidgetKind::Button => Size::new((text_width + 24.0).max(88.0), 34.0),
+            WidgetKind::TextInput => Size::new(180.0, 34.0),
+            WidgetKind::Checkbox => Size::new((text_width + 28.0).max(100.0), 28.0),
+            WidgetKind::ListView => {
+                let rows = self.props.items.len().max(3) as f32;
+                Size::new(220.0, (rows * 26.0).min(240.0))
+            }
+            WidgetKind::Spacer => Size::ZERO,
+            WidgetKind::Divider => Size::new(1.0, 1.0),
+        }
+    }
+}
+
+/// Vertical stack container (`FlexDirection::Column`).
+pub fn v_stack() -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::Container);
+    node.style.direction = FlexDirection::Column;
+    node
+}
+
+/// Horizontal stack container (`FlexDirection::Row`).
+pub fn h_stack() -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::Container);
+    node.style.direction = FlexDirection::Row;
+    node
+}
+
+/// Native static text label (`STATIC`).
+pub fn label(text: impl Into<String>) -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::Label);
+    node.props.text = text.into();
+    node
+}
+
+/// Native push button (`BUTTON`).
+pub fn button(text: impl Into<String>) -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::Button);
+    node.props.text = text.into();
+    node
+}
+
+/// Native IME-enabled text edit control (`EDIT`).
+pub fn text_input(value: impl Into<String>) -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::TextInput);
+    node.props.text = value.into();
+    node
+}
+
+/// Native checkbox control (`BS_AUTOCHECKBOX`).
+pub fn checkbox(label: impl Into<String>, checked: bool) -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::Checkbox);
+    node.props.text = label.into();
+    node.props.checked = checked;
+    node
+}
+
+/// Native list box / list view control (`LISTBOX`).
+pub fn list_view<I, S>(items: I) -> ViewNode
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    let mut node = ViewNode::new(WidgetKind::ListView);
+    node.props.items = items.into_iter().map(Into::into).collect();
+    node
+}
+
+/// Flexible spacer that expands to absorb remaining main-axis space.
+pub fn spacer() -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::Spacer);
+    node.style.flex_grow = 1.0;
+    node
+}
+
+/// Horizontal or vertical hairline separator.
+pub fn divider() -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::Divider);
+    node.style.height = Dimension::Px(1.0);
+    node
+}
+
+/// Complete declarative description of an application window and OS shell integrations.
+#[derive(Clone)]
+pub struct WindowView {
+    pub window: WindowSpec,
+    pub root: ViewNode,
+    pub tray: Option<TrayIconSpec>,
+    pub hotkeys: Vec<HotkeySpec>,
+}
+
+impl WindowView {
+    /// Creates a new window view with default Windows 11 Mica and System theme settings.
+    pub fn new(title: impl Into<String>, width: f32, height: f32, root: ViewNode) -> Self {
+        Self {
+            window: WindowSpec::new(title, width, height),
+            root,
+            tray: None,
+            hotkeys: Vec::new(),
+        }
+    }
+
+    pub fn backdrop(mut self, backdrop: Backdrop) -> Self {
+        self.window.backdrop = backdrop;
+        self
+    }
+
+    pub fn theme_mode(mut self, mode: ThemeMode) -> Self {
+        self.window.theme_mode = mode;
+        self
+    }
+
+    pub fn resizable(mut self, resizable: bool) -> Self {
+        self.window.resizable = resizable;
+        self
+    }
+
+    pub fn min_size(mut self, width: f32, height: f32) -> Self {
+        self.window.min_size = Some(Size::new(width, height));
+        self
+    }
+
+    pub fn tray(mut self, tray: TrayIconSpec) -> Self {
+        self.tray = Some(tray);
+        self
+    }
+
+    pub fn hotkey(mut self, hotkey: HotkeySpec) -> Self {
+        self.hotkeys.push(hotkey);
+        self
+    }
+}

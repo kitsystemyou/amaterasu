@@ -1,0 +1,10 @@
+[package]
+name = "amaterasu-backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Dual-backend abstraction (Win32 native + Headless test driver) for Amaterasu"
+
+[dependencies]
+amaterasu-core = { path = "../amaterasu-core" }
+amaterasu-ui = { path = "../amaterasu-ui" }

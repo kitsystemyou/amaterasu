@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/amaterasu-core",
+    "crates/amaterasu-layout",
+    "crates/amaterasu-ui",
+    "crates/amaterasu-backend",
+    "crates/amaterasu",
+]
+default-members = ["crates/amaterasu"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Declarative, reactive, zero-WebView Windows native app framework in Rust"
+repository = "https://example.com/amaterasu"

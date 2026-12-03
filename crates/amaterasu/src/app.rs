@@ -532,9 +532,6 @@ mod tests {
         );
         let inc_rect = session.rect("inc").expect("inc rect");
         let inc_phys = session.physical_rect("inc").expect("inc physical rect");
-        assert_eq!(
-            inc_phys.width,
-            (inc_rect.width * 1.5).round() as i32
-        );
+        assert_eq!(inc_phys.width, (inc_rect.width * 1.5).round() as i32);
     }
 }

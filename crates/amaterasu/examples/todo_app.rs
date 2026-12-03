@@ -135,7 +135,11 @@ fn main() -> Result<(), BackendError> {
             .child(
                 h_stack()
                     .gap(8.0)
-                    .child(button("All").key("filter-all").on_click(move || filter_all.set(Filter::All)))
+                    .child(
+                        button("All")
+                            .key("filter-all")
+                            .on_click(move || filter_all.set(Filter::All)),
+                    )
                     .child(
                         button("Active")
                             .key("filter-active")
@@ -177,12 +181,10 @@ fn main() -> Result<(), BackendError> {
         WindowView::new("Amaterasu Todo", 560.0, 440.0, root)
             .backdrop(Backdrop::MicaAlt)
             .theme_mode(ThemeMode::System)
-            .tray(
-                TrayIconSpec::new("Amaterasu Todo").with_menu(vec![
-                    TrayMenuItem::new(TRAY_ADD_SAMPLE, "Quick Add Sample"),
-                    TrayMenuItem::new(TRAY_CLEAR_DONE, "Clear Completed"),
-                ]),
-            )
+            .tray(TrayIconSpec::new("Amaterasu Todo").with_menu(vec![
+                TrayMenuItem::new(TRAY_ADD_SAMPLE, "Quick Add Sample"),
+                TrayMenuItem::new(TRAY_CLEAR_DONE, "Clear Completed"),
+            ]))
             .hotkey(HotkeySpec::new(
                 HOTKEY_QUICK_ADD,
                 Modifiers::CTRL | Modifiers::ALT,

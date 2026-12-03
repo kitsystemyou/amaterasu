@@ -2,9 +2,14 @@
 name = "amaterasu-backend"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 description = "Dual-backend abstraction (Win32 native + Headless test driver) for Amaterasu"
 
 [dependencies]
-amaterasu-core = { path = "../amaterasu-core" }
-amaterasu-ui = { path = "../amaterasu-ui" }
+amaterasu-core = { path = "../amaterasu-core", version = "0.1.0" }
+amaterasu-ui = { path = "../amaterasu-ui", version = "0.1.0" }

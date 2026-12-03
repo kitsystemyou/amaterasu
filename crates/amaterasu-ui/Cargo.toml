@@ -2,9 +2,14 @@
 name = "amaterasu-ui"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 description = "Declarative native widgets and virtual HWND tree reconciler for Amaterasu"
 
 [dependencies]
-amaterasu-core = { path = "../amaterasu-core" }
-amaterasu-layout = { path = "../amaterasu-layout" }
+amaterasu-core = { path = "../amaterasu-core", version = "0.1.0" }
+amaterasu-layout = { path = "../amaterasu-layout", version = "0.1.0" }

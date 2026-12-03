@@ -18,7 +18,9 @@ fn bump_global_generation() {
 fn record_dependency(version_cell: &Rc<Cell<u64>>) {
     TRACKING_STACK.with(|stack| {
         if let Some(frame) = stack.borrow_mut().last_mut() {
-            let already_tracked = frame.iter().any(|existing| Rc::ptr_eq(existing, version_cell));
+            let already_tracked = frame
+                .iter()
+                .any(|existing| Rc::ptr_eq(existing, version_cell));
             if !already_tracked {
                 frame.push(Rc::clone(version_cell));
             }
@@ -101,9 +103,11 @@ impl Subscription {
     }
 }
 
+type SubscriberCallback<T> = Rc<dyn Fn(&T)>;
+
 struct SubscriberEntry<T> {
     active: Rc<Cell<bool>>,
-    callback: Rc<dyn Fn(&T)>,
+    callback: SubscriberCallback<T>,
 }
 
 struct SignalInner<T> {
@@ -187,7 +191,7 @@ impl<T> Signal<T> {
             let next_version = inner.version.get().wrapping_add(1);
             inner.version.set(next_version);
             inner.subscribers.retain(|sub| sub.active.get());
-            let callbacks: Vec<Rc<dyn Fn(&T)>> = inner
+            let callbacks: Vec<SubscriberCallback<T>> = inner
                 .subscribers
                 .iter()
                 .map(|sub| Rc::clone(&sub.callback))

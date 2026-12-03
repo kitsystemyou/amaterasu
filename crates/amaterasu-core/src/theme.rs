@@ -123,9 +123,18 @@ mod tests {
 
     #[test]
     fn theme_mode_and_tokens() {
-        assert_eq!(ThemeMode::System.resolve(SystemTheme::Dark), SystemTheme::Dark);
-        assert_eq!(ThemeMode::Light.resolve(SystemTheme::Dark), SystemTheme::Light);
-        assert_eq!(ThemeMode::Dark.resolve(SystemTheme::Light), SystemTheme::Dark);
+        assert_eq!(
+            ThemeMode::System.resolve(SystemTheme::Dark),
+            SystemTheme::Dark
+        );
+        assert_eq!(
+            ThemeMode::Light.resolve(SystemTheme::Dark),
+            SystemTheme::Light
+        );
+        assert_eq!(
+            ThemeMode::Dark.resolve(SystemTheme::Light),
+            SystemTheme::Dark
+        );
 
         let light = FluentTokens::for_theme(SystemTheme::Light);
         let dark = FluentTokens::for_theme(SystemTheme::Dark);

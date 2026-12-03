@@ -93,7 +93,7 @@ impl HeadlessBackend {
         self.nodes.get(&id)
     }
 
-    /// Finds a node by its reconciliation [`WidgetKey`].
+    /// Finds a node by its reconciliation [`amaterasu_ui::WidgetKey`].
     pub fn find_by_key(&self, key: &str) -> Option<&HeadlessNode> {
         self.nodes
             .values()
@@ -134,29 +134,28 @@ impl HeadlessBackend {
 
     /// Simulates clicking a button identified by `key`.
     pub fn simulate_click_key(&mut self, key: &str) -> Result<(), BackendError> {
-        let id = self
-            .find_by_key(key)
-            .map(|n| n.id)
-            .ok_or(BackendError::ControlOperationFailed(format!(
-                "no control with key '{key}'"
-            )))?;
+        let id =
+            self.find_by_key(key)
+                .map(|n| n.id)
+                .ok_or(BackendError::ControlOperationFailed(format!(
+                    "no control with key '{key}'"
+                )))?;
         if self.nodes.get(&id).is_some_and(|n| n.props.disabled) {
             return Ok(());
         }
-        self.pending_events.push_back(UiEvent::Click {
-            target: id.raw(),
-        });
+        self.pending_events
+            .push_back(UiEvent::Click { target: id.raw() });
         Ok(())
     }
 
     /// Simulates IME/text input on a `TextInput` identified by `key`.
     pub fn simulate_type_key(&mut self, key: &str, text: &str) -> Result<(), BackendError> {
-        let id = self
-            .find_by_key(key)
-            .map(|n| n.id)
-            .ok_or(BackendError::ControlOperationFailed(format!(
-                "no control with key '{key}'"
-            )))?;
+        let id =
+            self.find_by_key(key)
+                .map(|n| n.id)
+                .ok_or(BackendError::ControlOperationFailed(format!(
+                    "no control with key '{key}'"
+                )))?;
         if let Some(node) = self.nodes.get_mut(&id) {
             if node.props.disabled {
                 return Ok(());
@@ -172,14 +171,17 @@ impl HeadlessBackend {
 
     /// Simulates toggling a `Checkbox` identified by `key`.
     pub fn simulate_toggle_key(&mut self, key: &str) -> Result<bool, BackendError> {
-        let id = self
-            .find_by_key(key)
-            .map(|n| n.id)
-            .ok_or(BackendError::ControlOperationFailed(format!(
-                "no control with key '{key}'"
-            )))?;
+        let id =
+            self.find_by_key(key)
+                .map(|n| n.id)
+                .ok_or(BackendError::ControlOperationFailed(format!(
+                    "no control with key '{key}'"
+                )))?;
         let next_checked = {
-            let node = self.nodes.get_mut(&id).ok_or(BackendError::InvalidNode(id.raw()))?;
+            let node = self
+                .nodes
+                .get_mut(&id)
+                .ok_or(BackendError::InvalidNode(id.raw()))?;
             if node.props.disabled {
                 return Ok(node.props.checked);
             }
@@ -195,12 +197,12 @@ impl HeadlessBackend {
 
     /// Simulates selecting an item index in a `ListView` identified by `key`.
     pub fn simulate_select_key(&mut self, key: &str, index: usize) -> Result<(), BackendError> {
-        let id = self
-            .find_by_key(key)
-            .map(|n| n.id)
-            .ok_or(BackendError::ControlOperationFailed(format!(
-                "no control with key '{key}'"
-            )))?;
+        let id =
+            self.find_by_key(key)
+                .map(|n| n.id)
+                .ok_or(BackendError::ControlOperationFailed(format!(
+                    "no control with key '{key}'"
+                )))?;
         if let Some(node) = self.nodes.get_mut(&id) {
             if node.props.disabled {
                 return Ok(());
@@ -224,8 +226,9 @@ impl HeadlessBackend {
     /// Simulates moving the window to a monitor with a different DPI (`WM_DPICHANGED`).
     pub fn simulate_dpi_change(&mut self, dpi: u32) {
         self.dpi = DpiScale::from_dpi(dpi);
-        self.pending_events
-            .push_back(UiEvent::DpiChanged { dpi: self.dpi.dpi() });
+        self.pending_events.push_back(UiEvent::DpiChanged {
+            dpi: self.dpi.dpi(),
+        });
     }
 
     /// Simulates switching the Windows OS theme (`WM_SETTINGCHANGE`).

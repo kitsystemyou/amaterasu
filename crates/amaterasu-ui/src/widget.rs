@@ -75,13 +75,22 @@ impl NativeProps {
     }
 }
 
+/// Callback invoked when a button is clicked.
+pub type ClickHandler = Rc<dyn Fn()>;
+/// Callback invoked when text input changes.
+pub type TextChangeHandler = Rc<dyn Fn(&str)>;
+/// Callback invoked when a checkbox state is toggled.
+pub type ToggleHandler = Rc<dyn Fn(bool)>;
+/// Callback invoked when a list item is selected.
+pub type SelectHandler = Rc<dyn Fn(usize)>;
+
 /// UI event callbacks attached to a [`ViewNode`].
 #[derive(Clone, Default)]
 pub struct EventHandlers {
-    pub on_click: Option<Rc<dyn Fn()>>,
-    pub on_change: Option<Rc<dyn Fn(&str)>>,
-    pub on_toggle: Option<Rc<dyn Fn(bool)>>,
-    pub on_select: Option<Rc<dyn Fn(usize)>>,
+    pub on_click: Option<ClickHandler>,
+    pub on_change: Option<TextChangeHandler>,
+    pub on_toggle: Option<ToggleHandler>,
+    pub on_select: Option<SelectHandler>,
 }
 
 /// Declarative widget tree node.

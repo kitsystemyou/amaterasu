@@ -6,9 +6,7 @@ use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
 use std::sync::{Arc, Mutex};
 
-use amaterasu_core::{
-    DpiScale, HotkeySpec, Size, SystemTheme, TrayIconSpec, UiEvent, WindowSpec,
-};
+use amaterasu_core::{DpiScale, HotkeySpec, Size, SystemTheme, TrayIconSpec, UiEvent, WindowSpec};
 use amaterasu_ui::{NativeProps, NodeId, Patch, WidgetKind};
 
 use crate::backend::{BackendError, PlatformBackend};
@@ -195,12 +193,14 @@ impl Win32Backend {
             }
             WidgetKind::Label => ("STATIC", WS_CHILD | WS_VISIBLE),
             WidgetKind::Button => ("BUTTON", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON),
-            WidgetKind::TextInput => {
-                ("EDIT", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL)
-            }
-            WidgetKind::Checkbox => {
-                ("BUTTON", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX)
-            }
+            WidgetKind::TextInput => (
+                "EDIT",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+            ),
+            WidgetKind::Checkbox => (
+                "BUTTON",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+            ),
             WidgetKind::ListView => (
                 "LISTBOX",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY,

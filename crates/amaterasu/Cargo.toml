@@ -2,11 +2,17 @@
 name = "amaterasu"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
 description.workspace = true
 
 [dependencies]
-amaterasu-core = { path = "../amaterasu-core" }
-amaterasu-layout = { path = "../amaterasu-layout" }
-amaterasu-ui = { path = "../amaterasu-ui" }
-amaterasu-backend = { path = "../amaterasu-backend" }
+amaterasu-core = { path = "../amaterasu-core", version = "0.1.0" }
+amaterasu-layout = { path = "../amaterasu-layout", version = "0.1.0" }
+amaterasu-ui = { path = "../amaterasu-ui", version = "0.1.0" }
+amaterasu-backend = { path = "../amaterasu-backend", version = "0.1.0" }

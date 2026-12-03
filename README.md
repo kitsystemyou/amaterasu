@@ -1,5 +1,8 @@
 # Amaterasu
 
+[![CI](https://github.com/kitsystemyou/amaterasu/actions/workflows/ci.yml/badge.svg)](https://github.com/kitsystemyou/amaterasu/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#ライセンス)
+
 **Amaterasu** は、WebView を使わず、純粋な Rust の宣言的・リアクティブ API で Windows 11 ネイティブアプリケーションを構築するためのフレームワークです。
 
 Win32 ネイティブコントロール（HWND）を仮想ツリー差分エンジン（Reconciler）で最小更新し、**日本語 IME・UI Automation アクセシビリティ・極小バイナリ**と、**Flexbox レイアウト・Mica/Acrylic・Per-Monitor DPI v2・ヘッドレス UI 自動テスト**を両立します。
@@ -68,6 +71,19 @@ Win32 ネイティブコントロール（HWND）を仮想ツリー差分エン�
 
 ---
 
+## 導入方法（外部プロジェクトから crate として利用する）
+
+`Cargo.toml` に Git 依存として `amaterasu` を追加するだけで利用できます（外部クレート依存ゼロ・MSRV Rust 1.85 / Edition 2024）。
+
+```toml
+[dependencies]
+amaterasu = { git = "https://github.com/kitsystemyou/amaterasu", branch = "main" }
+```
+
+必要なサブクレートのみを個別に利用することも可能です（例: `amaterasu-core`, `amaterasu-layout`, `amaterasu-ui`, `amaterasu-backend`）。
+
+---
+
 ## クイックスタート
 
 ```rust
@@ -105,11 +121,29 @@ fn main() -> Result<(), BackendError> {
 ## ビルド・テストコマンド
 
 ```bash
-# ワークスペース全体のテスト実行
+# ワークスペース全体のテスト実行（ユニットテスト・統合テスト・Docテスト）
 cargo test --workspace
+
+# フォーマット・Clippy・ドキュメント生成チェック
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 # サンプルアプリの実行（Linux/WSL 環境ではヘッドレスプレビューとして動作）
 cargo run --example counter
 cargo run --example todo_app
 cargo run --example headless_test_demo
 ```
+
+---
+
+## ドキュメント
+
+- [アーキテクチャ設計書](docs/ARCHITECTURE.md)
+- [初期構築コスト試算レポート](docs/INITIAL_BUILD_COST_REPORT.md)
+
+---
+
+## ライセンス
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

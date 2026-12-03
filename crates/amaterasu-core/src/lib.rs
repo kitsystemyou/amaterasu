@@ -1,3 +1,23 @@
+//! Core reactive primitives, Per-Monitor DPI v2 geometry, Windows 11 Fluent tokens,
+//! UI Automation accessibility metadata, and thread-safe event dispatch for Amaterasu.
+//!
+//! # Example
+//!
+//! ```rust
+//! use amaterasu_core::{Computed, DpiScale, Dip, PhysicalPx, Signal};
+//!
+//! let count = Signal::new(2);
+//! let c = count.clone();
+//! let doubled = Computed::new(move || c.get() * 2);
+//! assert_eq!(doubled.get(), 4);
+//!
+//! count.set(5);
+//! assert_eq!(doubled.get(), 10);
+//!
+//! let dpi_150 = DpiScale::from_dpi(144);
+//! assert_eq!(dpi_150.to_physical(Dip::new(100.0)), PhysicalPx(150));
+//! ```
+
 pub mod a11y;
 pub mod dispatch;
 pub mod event;

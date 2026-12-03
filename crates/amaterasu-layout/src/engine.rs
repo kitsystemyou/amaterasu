@@ -279,13 +279,24 @@ fn layout_node(node: &LayoutNode, bounds: Rect, result: &mut LayoutResult) {
 
         let main_pos = cursor_main + m.main_margin_start;
         let child_rect = if is_row {
-            Rect::new(inner_x + main_pos, inner_y + cross_offset, main_len, cross_len)
+            Rect::new(
+                inner_x + main_pos,
+                inner_y + cross_offset,
+                main_len,
+                cross_len,
+            )
         } else {
-            Rect::new(inner_x + cross_offset, inner_y + main_pos, cross_len, main_len)
+            Rect::new(
+                inner_x + cross_offset,
+                inner_y + main_pos,
+                cross_len,
+                main_len,
+            )
         };
 
         layout_node(child, child_rect, result);
-        cursor_main += m.main_margin_start + main_len + m.main_margin_end + node.style.gap + extra_gap;
+        cursor_main +=
+            m.main_margin_start + main_len + m.main_margin_end + node.style.gap + extra_gap;
     }
 }
 

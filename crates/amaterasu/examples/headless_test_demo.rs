@@ -84,7 +84,9 @@ fn main() {
 
     // 4. Verify Per-Monitor DPI v2 scaling (96 DPI -> 144 DPI = 1.5x)
     let rect_96 = session.rect("ime-input").expect("logical rect");
-    let phys_96 = session.physical_rect("ime-input").expect("96 dpi physical rect");
+    let phys_96 = session
+        .physical_rect("ime-input")
+        .expect("96 dpi physical rect");
     session.set_dpi(144);
     let phys_144 = session
         .physical_rect("ime-input")

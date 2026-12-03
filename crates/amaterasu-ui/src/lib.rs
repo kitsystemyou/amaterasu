@@ -1,3 +1,9 @@
+//! Declarative native widgets and virtual HWND tree reconciler for Amaterasu.
+//!
+//! Provides ergonomic builders ([`v_stack`], [`h_stack`], [`label`], [`button`],
+//! [`text_input`], [`checkbox`], [`list_view`], [`spacer`], [`divider`]) and
+//! [`Reconciler`] for emitting minimal [`Patch`] streams.
+
 pub mod reconciler;
 pub mod widget;
 

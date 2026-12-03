@@ -95,7 +95,9 @@ impl Reconciler {
         let next_root = match prev_root {
             None => self.mount_subtree(&view.root, None, 0, &mut patches, &mut next_handlers),
             Some(old) => {
-                if old.kind == view.root.kind && old.key == view.root.key.as_ref().map(|k| k.0.clone()) {
+                if old.kind == view.root.kind
+                    && old.key == view.root.key.as_ref().map(|k| k.0.clone())
+                {
                     self.diff_node(old, &view.root, &mut patches, &mut next_handlers)
                 } else {
                     self.remove_subtree(&old, &mut patches);
@@ -106,7 +108,13 @@ impl Reconciler {
 
         let layout_tree = build_layout_tree(&next_root, &view.root);
         let layout_result = compute_layout(&layout_tree, viewport);
-        emit_layout_patches(&next_root, &layout_result, dpi, &mut self.prev_rects, &mut patches);
+        emit_layout_patches(
+            &next_root,
+            &layout_result,
+            dpi,
+            &mut self.prev_rects,
+            &mut patches,
+        );
 
         self.prev_root = Some(next_root);
         self.handlers = next_handlers;
@@ -119,7 +127,11 @@ impl Reconciler {
     pub fn dispatch_event(&self, event: &UiEvent) -> bool {
         match event {
             UiEvent::Click { target } => {
-                if let Some(cb) = self.handlers.get(&NodeId(*target)).and_then(|h| h.on_click.as_ref()) {
+                if let Some(cb) = self
+                    .handlers
+                    .get(&NodeId(*target))
+                    .and_then(|h| h.on_click.as_ref())
+                {
                     cb();
                     return true;
                 }
@@ -252,7 +264,8 @@ impl Reconciler {
         }
 
         // Remove all unmatched old children before creating new ones.
-        let mut dummy_slots: Vec<Option<ReconciledNode>> = old_children.drain(..).map(Some).collect();
+        let mut dummy_slots: Vec<Option<ReconciledNode>> =
+            old_children.drain(..).map(Some).collect();
         let removed_ids: HashSet<usize> = (0..dummy_slots.len())
             .filter(|idx| !used_old[*idx])
             .collect();
@@ -297,8 +310,12 @@ fn build_layout_tree(reconciled: &ReconciledNode, view: &ViewNode) -> LayoutNode
         .zip(view.children.iter())
         .map(|(r, v)| build_layout_tree(r, v))
         .collect();
-    LayoutNode::new(reconciled.id.raw(), view.style.clone(), view.intrinsic_size())
-        .with_children(children)
+    LayoutNode::new(
+        reconciled.id.raw(),
+        view.style.clone(),
+        view.intrinsic_size(),
+    )
+    .with_children(children)
 }
 
 fn emit_layout_patches(
@@ -365,14 +382,14 @@ mod tests {
         let btn_id = p1
             .iter()
             .find_map(|p| match p {
-                Patch::CreateNode { id, key, .. } if key.as_deref() == Some("inc-btn") => {
-                    Some(*id)
-                }
+                Patch::CreateNode { id, key, .. } if key.as_deref() == Some("inc-btn") => Some(*id),
                 _ => None,
             })
             .expect("button id must exist");
 
-        assert!(reconciler.dispatch_event(&UiEvent::Click { target: btn_id.raw() }));
+        assert!(reconciler.dispatch_event(&UiEvent::Click {
+            target: btn_id.raw()
+        }));
         assert_eq!(clicks.get(), 1);
 
         // Update only counter text: should emit UpdateProps and NOT CreateNode/RemoveNode.
@@ -390,6 +407,9 @@ mod tests {
         assert_eq!(removed_count, 1);
         assert!(!p3.iter().any(|p| matches!(p, Patch::CreateNode { .. })));
         // Layout should update for surviving children.
-        assert!(p3.iter().any(|p| matches!(p, Patch::SetLayout { id, .. } if *id == btn_id)));
+        assert!(
+            p3.iter()
+                .any(|p| matches!(p, Patch::SetLayout { id, .. } if *id == btn_id))
+        );
     }
 }

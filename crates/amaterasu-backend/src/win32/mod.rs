@@ -233,7 +233,7 @@ impl Win32Backend {
                     id.raw()
                 )));
             }
-            self.sync_control_props(hwnd, kind, props);
+            Self::sync_control_props(hwnd, kind, props);
             self.hwnd_to_node.insert(hwnd as usize, id);
             self.controls.insert(
                 id,
@@ -247,7 +247,7 @@ impl Win32Backend {
         Ok(())
     }
 
-    unsafe fn sync_control_props(&self, hwnd: HWND, kind: WidgetKind, props: &NativeProps) {
+    unsafe fn sync_control_props(hwnd: HWND, kind: WidgetKind, props: &NativeProps) {
         unsafe {
             EnableWindow(hwnd, if props.disabled { 0 } else { 1 });
             match kind {
@@ -344,8 +344,10 @@ impl PlatformBackend for Win32Backend {
                 Patch::UpdateProps { id, props } => {
                     if let Some(entry) = self.controls.get_mut(id) {
                         entry.props = props.clone();
+                        let hwnd = entry.hwnd;
+                        let kind = entry.kind;
                         unsafe {
-                            self.sync_control_props(entry.hwnd, entry.kind, props);
+                            Self::sync_control_props(hwnd, kind, props);
                         }
                     }
                 }
@@ -462,8 +464,6 @@ unsafe extern "system" fn window_proc(
             match code {
                 BN_CLICKED => {
                     // Check if control is a checkbox via BM_GETCHECK state or treat as click/toggle.
-                    let mut class_buf = [0u16; 1];
-                    let _ = class_buf;
                     let check_state = unsafe { SendMessageW(ctrl_hwnd, BM_GETCHECK, 0, 0) };
                     if check_state == BST_CHECKED as isize || check_state == BST_UNCHECKED as isize
                     {

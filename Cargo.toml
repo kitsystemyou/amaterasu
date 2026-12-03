@@ -16,6 +16,5 @@ rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 description = "Declarative, reactive, zero-WebView Windows native app framework in Rust"
 repository = "https://github.com/kitsystemyou/amaterasu"
-homepage = "https://github.com/kitsystemyou/amaterasu"
 keywords = ["windows", "gui", "win32", "native", "reactive"]
 categories = ["gui", "os::windows-apis"]

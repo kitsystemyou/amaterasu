@@ -228,16 +228,22 @@ impl<S, B: PlatformBackend, M: Send + 'static> MountedApp<S, B, M> {
         backend.apply_patches(&patches)?;
 
         let actual_viewport = backend.viewport();
-        if actual_viewport != viewport {
+        let actual_dpi = backend.dpi();
+        let actual_theme = backend.resolved_theme();
+        if actual_viewport != initial_ctx.viewport
+            || actual_viewport != viewport
+            || actual_dpi != initial_ctx.dpi
+            || actual_theme != initial_ctx.resolved_theme
+        {
             let actual_ctx = RenderContext {
-                dpi: backend.dpi(),
+                dpi: actual_dpi,
                 system_theme: backend.system_theme(),
-                resolved_theme: backend.resolved_theme(),
-                tokens: FluentTokens::for_theme(backend.resolved_theme()),
+                resolved_theme: actual_theme,
+                tokens: FluentTokens::for_theme(actual_theme),
                 viewport: actual_viewport,
             };
             let actual_view = (app.render)(&app.state, &actual_ctx);
-            let adjust_patches = reconciler.reconcile(&actual_view, actual_viewport, backend.dpi());
+            let adjust_patches = reconciler.reconcile(&actual_view, actual_viewport, actual_dpi);
             backend.apply_patches(&adjust_patches)?;
         }
 

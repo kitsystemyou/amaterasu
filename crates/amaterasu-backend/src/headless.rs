@@ -216,6 +216,29 @@ impl HeadlessBackend {
         Ok(())
     }
 
+    /// Simulates dragging a `Splitter` identified by `key` by `delta_dip` logical pixels.
+    pub fn simulate_drag_key(&mut self, key: &str, delta_dip: f32) -> Result<(), BackendError> {
+        let node = self
+            .find_by_key(key)
+            .ok_or(BackendError::ControlOperationFailed(format!(
+                "no control with key '{key}'"
+            )))?;
+        if node.kind != WidgetKind::Splitter {
+            return Err(BackendError::ControlOperationFailed(format!(
+                "control '{key}' is not a splitter"
+            )));
+        }
+        if node.props.disabled {
+            return Ok(());
+        }
+        let target = node.id.raw();
+        self.pending_events
+            .push_back(UiEvent::SplitterDragged { target, delta_dip });
+        self.pending_events
+            .push_back(UiEvent::SplitterDragEnded { target });
+        Ok(())
+    }
+
     /// Simulates resizing the window viewport in DIPs.
     pub fn simulate_resize(&mut self, width: f32, height: f32) {
         self.viewport = Size::new(width, height);

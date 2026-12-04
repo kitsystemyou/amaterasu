@@ -30,6 +30,7 @@ pub enum WidgetKind {
     ListView,
     Spacer,
     Divider,
+    Splitter,
 }
 
 impl WidgetKind {
@@ -43,7 +44,7 @@ impl WidgetKind {
             WidgetKind::Checkbox => A11yRole::Checkbox,
             WidgetKind::ListView => A11yRole::List,
             WidgetKind::Spacer => A11yRole::Spacer,
-            WidgetKind::Divider => A11yRole::Separator,
+            WidgetKind::Divider | WidgetKind::Splitter => A11yRole::Separator,
         }
     }
 }
@@ -54,6 +55,7 @@ pub struct NativeProps {
     pub text: String,
     pub placeholder: String,
     pub checked: bool,
+    pub vertical: bool,
     pub items: Vec<String>,
     pub selected_index: Option<usize>,
     pub disabled: bool,
@@ -83,6 +85,10 @@ pub type TextChangeHandler = Rc<dyn Fn(&str)>;
 pub type ToggleHandler = Rc<dyn Fn(bool)>;
 /// Callback invoked when a list item is selected.
 pub type SelectHandler = Rc<dyn Fn(usize)>;
+/// Callback invoked continuously while a splitter handle is dragged (delta in DIPs).
+pub type DragHandler = Rc<dyn Fn(f32)>;
+/// Callback invoked when a splitter drag gesture completes or loses capture.
+pub type DragEndHandler = Rc<dyn Fn()>;
 
 /// UI event callbacks attached to a [`ViewNode`].
 #[derive(Clone, Default)]
@@ -91,6 +97,8 @@ pub struct EventHandlers {
     pub on_change: Option<TextChangeHandler>,
     pub on_toggle: Option<ToggleHandler>,
     pub on_select: Option<SelectHandler>,
+    pub on_drag: Option<DragHandler>,
+    pub on_drag_end: Option<DragEndHandler>,
 }
 
 /// Declarative widget tree node.
@@ -257,6 +265,18 @@ impl ViewNode {
         self
     }
 
+    /// Attaches a drag delta handler in DIPs (for `Splitter`).
+    pub fn on_drag(mut self, handler: impl Fn(f32) + 'static) -> Self {
+        self.handlers.on_drag = Some(Rc::new(handler));
+        self
+    }
+
+    /// Attaches a drag completion handler (for `Splitter`).
+    pub fn on_drag_end(mut self, handler: impl Fn() + 'static) -> Self {
+        self.handlers.on_drag_end = Some(Rc::new(handler));
+        self
+    }
+
     /// Appends a single child node.
     pub fn child(mut self, child: ViewNode) -> Self {
         self.children.push(child);
@@ -287,6 +307,13 @@ impl ViewNode {
             }
             WidgetKind::Spacer => Size::ZERO,
             WidgetKind::Divider => Size::new(1.0, 1.0),
+            WidgetKind::Splitter => {
+                if self.props.vertical {
+                    Size::new(8.0, 24.0)
+                } else {
+                    Size::new(24.0, 8.0)
+                }
+            }
         }
     }
 }
@@ -358,6 +385,26 @@ pub fn divider() -> ViewNode {
     let mut node = ViewNode::new(WidgetKind::Divider);
     node.style.height = Dimension::Px(1.0);
     node.style.min_height = 1.0;
+    node.style.flex_shrink = 0.0;
+    node
+}
+
+/// Vertical bar splitter dividing left/right panes inside an [`h_stack`].
+pub fn v_splitter() -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::Splitter);
+    node.props.vertical = true;
+    node.style.width = Dimension::Px(8.0);
+    node.style.min_width = 8.0;
+    node.style.flex_shrink = 0.0;
+    node
+}
+
+/// Horizontal bar splitter dividing top/bottom panes inside a [`v_stack`].
+pub fn h_splitter() -> ViewNode {
+    let mut node = ViewNode::new(WidgetKind::Splitter);
+    node.props.vertical = false;
+    node.style.height = Dimension::Px(8.0);
+    node.style.min_height = 8.0;
     node.style.flex_shrink = 0.0;
     node
 }

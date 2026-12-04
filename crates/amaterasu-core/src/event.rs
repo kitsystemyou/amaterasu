@@ -8,6 +8,8 @@ pub enum UiEvent {
     TextChanged { target: u64, text: String },
     CheckedChanged { target: u64, checked: bool },
     ListSelected { target: u64, index: usize },
+    SplitterDragged { target: u64, delta_dip: f32 },
+    SplitterDragEnded { target: u64 },
     WindowResized { width: f32, height: f32 },
     DpiChanged { dpi: u32 },
     SystemThemeChanged { theme: SystemTheme },

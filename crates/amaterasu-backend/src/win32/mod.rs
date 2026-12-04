@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use amaterasu_core::{
-    Dip, DpiScale, FluentTokens, HotkeySpec, PhysicalPx, Size, SystemTheme, TrayIconSpec, UiEvent,
-    WindowSpec,
+    Color, Dip, DpiScale, FluentTokens, HotkeySpec, PhysicalPx, Size, SystemTheme, TrayIconSpec,
+    UiEvent, WindowSpec,
 };
 use amaterasu_ui::{NativeProps, NodeId, Patch, WidgetKind};
 
@@ -40,6 +40,14 @@ struct SharedState {
 
 struct SharedBridge {
     state: Mutex<SharedState>,
+}
+
+struct SplitterHwndState {
+    node_id: u64,
+    vertical_bar: bool,
+    dragging: bool,
+    hovered: bool,
+    last_screen_pos: i32,
 }
 
 /// Native Windows backend using direct Win32/DWM/Shell FFI with zero external crate dependencies.
@@ -102,6 +110,23 @@ impl Win32Backend {
                 hIconSm: null_mut(),
             };
             RegisterClassExW(&wc);
+
+            let splitter_class_name = to_wide_null("AmaterasuSplitterClass");
+            let splitter_wc = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as UINT,
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(splitter_wnd_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinstance,
+                hIcon: null_mut(),
+                hCursor: null_mut(),
+                hbrBackground: null_mut(),
+                lpszMenuName: null(),
+                lpszClassName: splitter_class_name.as_ptr(),
+                hIconSm: null_mut(),
+            };
+            RegisterClassExW(&splitter_wc);
 
             let system_theme = detect_system_theme();
             let resolved_theme = initial.theme_mode.resolve(system_theme);
@@ -338,6 +363,10 @@ impl Win32Backend {
                 "STATIC",
                 WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | SS_ETCHEDHORZ,
             ),
+            WidgetKind::Splitter => (
+                "AmaterasuSplitterClass",
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+            ),
         };
 
         let disabled_flag = if props.disabled { WS_DISABLED } else { 0 };
@@ -365,6 +394,16 @@ impl Win32Backend {
                     "failed to create Win32 control for node {}",
                     id.raw()
                 )));
+            }
+            if kind == WidgetKind::Splitter {
+                let splitter_state = Box::into_raw(Box::new(SplitterHwndState {
+                    node_id: id.raw(),
+                    vertical_bar: props.vertical,
+                    dragging: false,
+                    hovered: false,
+                    last_screen_pos: 0,
+                }));
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, splitter_state as isize);
             }
             if !self.ui_font.is_null() {
                 SendMessageW(hwnd, WM_SETFONT, self.ui_font as WPARAM, 0);
@@ -412,6 +451,13 @@ impl Win32Backend {
                     }
                     if let Some(sel) = props.selected_index {
                         SendMessageW(hwnd, LB_SETCURSEL, sel, 0);
+                    }
+                }
+                WidgetKind::Splitter => {
+                    let st_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut SplitterHwndState;
+                    if !st_ptr.is_null() {
+                        (*st_ptr).vertical_bar = props.vertical;
+                        InvalidateRect(hwnd, null(), 0);
                     }
                 }
                 WidgetKind::Container | WidgetKind::Spacer | WidgetKind::Divider => {}
@@ -804,6 +850,255 @@ fn run_live_step_hook() {
             cb();
         }
     });
+}
+
+fn push_parent_event(hwnd: HWND, event: UiEvent) {
+    let parent = unsafe { GetParent(hwnd) };
+    if parent.is_null() {
+        return;
+    }
+    let bridge_ptr = unsafe { GetWindowLongPtrW(parent, GWLP_USERDATA) } as *const SharedBridge;
+    if !bridge_ptr.is_null() {
+        let bridge = unsafe { &*bridge_ptr };
+        if let Ok(mut st) = bridge.state.lock() {
+            st.events.push_back(event);
+        }
+    }
+}
+
+fn parent_theme_and_dpi(hwnd: HWND) -> (SystemTheme, DpiScale) {
+    let parent = unsafe { GetParent(hwnd) };
+    if parent.is_null() {
+        return (SystemTheme::Light, DpiScale::DEFAULT);
+    }
+    let dpi = DpiScale::from_dpi(unsafe { GetDpiForWindow(parent) });
+    let bridge_ptr = unsafe { GetWindowLongPtrW(parent, GWLP_USERDATA) } as *const SharedBridge;
+    let theme = if !bridge_ptr.is_null() {
+        let bridge = unsafe { &*bridge_ptr };
+        bridge
+            .state
+            .lock()
+            .map(|st| st.resolved_theme)
+            .unwrap_or(SystemTheme::Light)
+    } else {
+        SystemTheme::Light
+    };
+    (theme, dpi)
+}
+
+unsafe extern "system" fn splitter_wnd_proc(
+    hwnd: HWND,
+    msg: UINT,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let st_ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut SplitterHwndState;
+
+    match msg {
+        WM_SETCURSOR => {
+            let enabled = unsafe { IsWindowEnabled(hwnd) } != 0;
+            let vertical_bar = if !st_ptr.is_null() {
+                unsafe { (*st_ptr).vertical_bar }
+            } else {
+                true
+            };
+            let cursor_id = if !enabled {
+                IDC_ARROW
+            } else if vertical_bar {
+                IDC_SIZEWE
+            } else {
+                IDC_SIZENS
+            };
+            unsafe {
+                SetCursor(LoadCursorW(null_mut(), cursor_id));
+            }
+            1
+        }
+        WM_LBUTTONDOWN => {
+            if st_ptr.is_null() || unsafe { IsWindowEnabled(hwnd) } == 0 {
+                return 0;
+            }
+            let mut pt = POINT { x: 0, y: 0 };
+            unsafe {
+                SetCapture(hwnd);
+                GetCursorPos(&mut pt);
+                (*st_ptr).dragging = true;
+                (*st_ptr).last_screen_pos = if (*st_ptr).vertical_bar { pt.x } else { pt.y };
+                InvalidateRect(hwnd, null(), 0);
+            }
+            0
+        }
+        WM_MOUSEMOVE => {
+            if st_ptr.is_null() {
+                return 0;
+            }
+            unsafe {
+                if !(*st_ptr).hovered {
+                    (*st_ptr).hovered = true;
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as DWORD,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    TrackMouseEvent(&mut tme);
+                    InvalidateRect(hwnd, null(), 0);
+                }
+
+                if (*st_ptr).dragging {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    GetCursorPos(&mut pt);
+                    let cur = if (*st_ptr).vertical_bar { pt.x } else { pt.y };
+                    let delta_px = cur - (*st_ptr).last_screen_pos;
+                    if delta_px != 0 {
+                        (*st_ptr).last_screen_pos = cur;
+                        let (_, dpi) = parent_theme_and_dpi(hwnd);
+                        let delta_dip = delta_px as f32 / dpi.scale_factor();
+                        let target = (*st_ptr).node_id;
+                        push_parent_event(hwnd, UiEvent::SplitterDragged { target, delta_dip });
+                        run_live_step_hook();
+                    }
+                }
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            if !st_ptr.is_null() && unsafe { (*st_ptr).dragging } {
+                let target = unsafe {
+                    (*st_ptr).dragging = false;
+                    ReleaseCapture();
+                    InvalidateRect(hwnd, null(), 0);
+                    (*st_ptr).node_id
+                };
+                push_parent_event(hwnd, UiEvent::SplitterDragEnded { target });
+                run_live_step_hook();
+            }
+            0
+        }
+        WM_CAPTURECHANGED => {
+            if !st_ptr.is_null() && (lparam as HWND) != hwnd && unsafe { (*st_ptr).dragging } {
+                let target = unsafe {
+                    (*st_ptr).dragging = false;
+                    InvalidateRect(hwnd, null(), 0);
+                    (*st_ptr).node_id
+                };
+                push_parent_event(hwnd, UiEvent::SplitterDragEnded { target });
+                run_live_step_hook();
+            }
+            0
+        }
+        WM_MOUSELEAVE => {
+            if !st_ptr.is_null() && unsafe { (*st_ptr).hovered } {
+                unsafe {
+                    (*st_ptr).hovered = false;
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            }
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = unsafe { zeroed() };
+            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            unsafe {
+                GetClientRect(hwnd, &mut rc);
+            }
+            let (theme, dpi) = parent_theme_and_dpi(hwnd);
+            let tokens = FluentTokens::for_theme(theme);
+            let bg_brush = unsafe { CreateSolidBrush(tokens.background.to_colorref()) };
+            if !bg_brush.is_null() {
+                unsafe {
+                    FillRect(hdc, &rc, bg_brush);
+                    DeleteObject(bg_brush as HGDIOBJ);
+                }
+            }
+
+            let (vertical_bar, dragging, hovered) = if !st_ptr.is_null() {
+                unsafe {
+                    (
+                        (*st_ptr).vertical_bar,
+                        (*st_ptr).dragging,
+                        (*st_ptr).hovered,
+                    )
+                }
+            } else {
+                (true, false, false)
+            };
+
+            let grip_color = if dragging {
+                tokens.accent.to_colorref()
+            } else if hovered {
+                match theme {
+                    SystemTheme::Light => Color::rgb(138, 138, 138).to_colorref(),
+                    SystemTheme::Dark => Color::rgb(112, 112, 112).to_colorref(),
+                }
+            } else {
+                match theme {
+                    SystemTheme::Light => Color::rgb(212, 212, 212).to_colorref(),
+                    SystemTheme::Dark => Color::rgb(64, 64, 64).to_colorref(),
+                }
+            };
+
+            let thickness = if dragging || hovered {
+                ((3.0 * dpi.scale_factor()).round() as i32).max(3)
+            } else {
+                ((2.0 * dpi.scale_factor()).round() as i32).max(2)
+            };
+
+            let grip_rc = if vertical_bar {
+                let w = (rc.right - rc.left).max(0);
+                let cx = rc.left + w / 2;
+                let left = (cx - thickness / 2).max(rc.left);
+                let right = (left + thickness).min(rc.right);
+                RECT {
+                    left,
+                    top: rc.top,
+                    right,
+                    bottom: rc.bottom,
+                }
+            } else {
+                let h = (rc.bottom - rc.top).max(0);
+                let cy = rc.top + h / 2;
+                let top = (cy - thickness / 2).max(rc.top);
+                let bottom = (top + thickness).min(rc.bottom);
+                RECT {
+                    left: rc.left,
+                    top,
+                    right: rc.right,
+                    bottom,
+                }
+            };
+
+            let grip_brush = unsafe { CreateSolidBrush(grip_color) };
+            if !grip_brush.is_null() {
+                unsafe {
+                    FillRect(hdc, &grip_rc, grip_brush);
+                    DeleteObject(grip_brush as HGDIOBJ);
+                }
+            }
+
+            unsafe {
+                EndPaint(hwnd, &ps);
+            }
+            0
+        }
+        WM_NCDESTROY => {
+            if !st_ptr.is_null() {
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                    drop(Box::from_raw(st_ptr));
+                }
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
 }
 
 unsafe extern "system" fn window_proc(

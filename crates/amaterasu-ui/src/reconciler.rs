@@ -166,6 +166,26 @@ impl Reconciler {
                     return true;
                 }
             }
+            UiEvent::SplitterDragged { target, delta_dip } => {
+                if let Some(cb) = self
+                    .handlers
+                    .get(&NodeId(*target))
+                    .and_then(|h| h.on_drag.as_ref())
+                {
+                    cb(*delta_dip);
+                    return true;
+                }
+            }
+            UiEvent::SplitterDragEnded { target } => {
+                if let Some(cb) = self
+                    .handlers
+                    .get(&NodeId(*target))
+                    .and_then(|h| h.on_drag_end.as_ref())
+                {
+                    cb();
+                    return true;
+                }
+            }
             UiEvent::WindowResized { .. }
             | UiEvent::DpiChanged { .. }
             | UiEvent::SystemThemeChanged { .. }

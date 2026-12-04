@@ -27,6 +27,8 @@ pub const SW_SHOW: i32 = 5;
 pub const CS_VREDRAW: UINT = 0x0001;
 pub const CS_HREDRAW: UINT = 0x0002;
 pub const IDC_ARROW: *const u16 = 32512 as *const u16;
+pub const IDC_SIZEWE: *const u16 = 32644 as *const u16;
+pub const IDC_SIZENS: *const u16 = 32645 as *const u16;
 
 pub const WS_OVERLAPPEDWINDOW: DWORD = 0x00CF0000;
 pub const WS_VISIBLE: DWORD = 0x10000000;
@@ -62,17 +64,26 @@ pub const LBN_SELCHANGE: u16 = 1;
 
 pub const WM_DESTROY: UINT = 0x0002;
 pub const WM_SIZE: UINT = 0x0005;
+pub const WM_PAINT: UINT = 0x000F;
 pub const WM_ERASEBKGND: UINT = 0x0014;
 pub const WM_SETTINGCHANGE: UINT = 0x001A;
+pub const WM_SETCURSOR: UINT = 0x0020;
 pub const WM_GETMINMAXINFO: UINT = 0x0024;
 pub const WM_SETFONT: UINT = 0x0030;
+pub const WM_NCDESTROY: UINT = 0x0082;
 pub const WM_COMMAND: UINT = 0x0111;
 pub const WM_CTLCOLOREDIT: UINT = 0x0133;
 pub const WM_CTLCOLORLISTBOX: UINT = 0x0134;
 pub const WM_CTLCOLORBTN: UINT = 0x0135;
 pub const WM_CTLCOLORSTATIC: UINT = 0x0138;
+pub const WM_MOUSEMOVE: UINT = 0x0200;
+pub const WM_LBUTTONDOWN: UINT = 0x0201;
+pub const WM_LBUTTONUP: UINT = 0x0202;
+pub const WM_CAPTURECHANGED: UINT = 0x0215;
+pub const WM_MOUSELEAVE: UINT = 0x02A3;
 pub const WM_HOTKEY: UINT = 0x0312;
 pub const WM_DPICHANGED: UINT = 0x02E0;
+pub const TME_LEAVE: DWORD = 0x0000_0002;
 pub const WM_APP: UINT = 0x8000;
 pub const WM_AMATERASU_WAKEUP: UINT = WM_APP + 1;
 pub const WM_AMATERASU_TRAY: UINT = WM_APP + 2;
@@ -152,6 +163,24 @@ pub struct MINMAXINFO {
 }
 
 #[repr(C)]
+pub struct PAINTSTRUCT {
+    pub hdc: HDC,
+    pub fErase: BOOL,
+    pub rcPaint: RECT,
+    pub fRestore: BOOL,
+    pub fIncUpdate: BOOL,
+    pub rgbReserved: [u8; 32],
+}
+
+#[repr(C)]
+pub struct TRACKMOUSEEVENT {
+    pub cbSize: DWORD,
+    pub dwFlags: DWORD,
+    pub hwndTrack: HWND,
+    pub dwHoverTime: DWORD,
+}
+
+#[repr(C)]
 pub struct MSG {
     pub hwnd: HWND,
     pub message: UINT,
@@ -189,6 +218,7 @@ unsafe extern "system" {
 unsafe extern "system" {
     pub fn RegisterClassExW(lpwcx: *const WNDCLASSEXW) -> ATOM;
     pub fn LoadCursorW(hInstance: HINSTANCE, lpCursorName: *const u16) -> HCURSOR;
+    pub fn SetCursor(hCursor: HCURSOR) -> HCURSOR;
     pub fn CreateWindowExW(
         dwExStyle: DWORD,
         lpClassName: *const u16,
@@ -207,8 +237,17 @@ unsafe extern "system" {
     pub fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
     pub fn UpdateWindow(hWnd: HWND) -> BOOL;
     pub fn EnableWindow(hWnd: HWND, bEnable: BOOL) -> BOOL;
+    pub fn IsWindowEnabled(hWnd: HWND) -> BOOL;
+    pub fn GetParent(hWnd: HWND) -> HWND;
     pub fn GetClientRect(hWnd: HWND, lpRect: *mut RECT) -> BOOL;
     pub fn FillRect(hDC: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
+    pub fn BeginPaint(hWnd: HWND, lpPaint: *mut PAINTSTRUCT) -> HDC;
+    pub fn EndPaint(hWnd: HWND, lpPaint: *const PAINTSTRUCT) -> BOOL;
+    pub fn InvalidateRect(hWnd: HWND, lpRect: *const RECT, bErase: BOOL) -> BOOL;
+    pub fn SetCapture(hWnd: HWND) -> HWND;
+    pub fn ReleaseCapture() -> BOOL;
+    pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+    pub fn TrackMouseEvent(lpEventTrack: *mut TRACKMOUSEEVENT) -> BOOL;
     pub fn RedrawWindow(
         hWnd: HWND,
         lprcUpdate: *const RECT,

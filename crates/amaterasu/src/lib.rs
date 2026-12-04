@@ -50,6 +50,6 @@ pub mod prelude {
     pub use amaterasu_layout::{AlignItems, Dimension, FlexDirection, JustifyContent, LayoutStyle};
     pub use amaterasu_ui::{
         NodeId, Patch, ViewNode, WidgetKey, WidgetKind, WindowView, button, checkbox, divider,
-        h_stack, label, list_view, spacer, text_input, v_stack,
+        h_splitter, h_stack, label, list_view, spacer, text_input, v_splitter, v_stack,
     };
 }

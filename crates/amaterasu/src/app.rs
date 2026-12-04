@@ -399,6 +399,15 @@ impl<S, M: Send + 'static> TestSession<S, M> {
         self.step()
     }
 
+    /// Simulates dragging a `Splitter` identified by `key` by `delta_dip` DIPs and reconciles immediately.
+    pub fn drag(&mut self, key: &str, delta_dip: f32) -> &mut Self {
+        self.mounted
+            .backend_mut()
+            .simulate_drag_key(key, delta_dip)
+            .expect("splitter target key should exist");
+        self.step()
+    }
+
     /// Simulates switching monitor DPI (`WM_DPICHANGED`) and recalculates physical rects.
     pub fn set_dpi(&mut self, dpi: u32) -> &mut Self {
         self.mounted.backend_mut().simulate_dpi_change(dpi);
@@ -559,5 +568,65 @@ mod tests {
         let inc_rect = session.rect("inc").expect("inc rect");
         let inc_phys = session.physical_rect("inc").expect("inc physical rect");
         assert_eq!(inc_phys.width, (inc_rect.width * 1.5).round() as i32);
+    }
+
+    #[test]
+    fn test_session_splitter_drag_updates_and_respects_disabled() {
+        #[derive(Clone)]
+        struct SplitState {
+            left_w: Signal<f32>,
+            drag_ended: Signal<u32>,
+            locked: Signal<bool>,
+        }
+
+        let state = SplitState {
+            left_w: Signal::new(200.0),
+            drag_ended: Signal::new(0),
+            locked: Signal::new(false),
+        };
+
+        let app = App::new(state, |st, _ctx| {
+            let w_sig = st.left_w.clone();
+            let end_sig = st.drag_ended.clone();
+            let w = st.left_w.get();
+            let locked = st.locked.get();
+
+            WindowView::new(
+                "Splitter Test",
+                640.0,
+                400.0,
+                h_stack()
+                    .child(v_stack().width(w).child(label("Left").key("left-lbl")))
+                    .child(
+                        v_splitter()
+                            .key("split")
+                            .disabled(locked)
+                            .on_drag(move |delta| {
+                                w_sig.update(|cur| *cur = (*cur + delta).clamp(100.0, 500.0));
+                            })
+                            .on_drag_end(move || {
+                                end_sig.update(|n| *n += 1);
+                            }),
+                    )
+                    .child(
+                        v_stack()
+                            .flex_grow(1.0)
+                            .child(label("Right").key("right-lbl")),
+                    ),
+            )
+        });
+
+        let mut session = app.mount_headless();
+        let initial_right_x = session.rect("right-lbl").expect("right").x;
+        session.drag("split", 60.0);
+        assert!((session.state().left_w.get() - 260.0).abs() < 0.01);
+        assert_eq!(session.state().drag_ended.get(), 1);
+        let moved_right_x = session.rect("right-lbl").expect("right moved").x;
+        assert!((moved_right_x - initial_right_x - 60.0).abs() < 0.5);
+
+        session.state().locked.set(true);
+        session.step().drag("split", 40.0);
+        assert!((session.state().left_w.get() - 260.0).abs() < 0.01);
+        assert_eq!(session.state().drag_ended.get(), 1);
     }
 }

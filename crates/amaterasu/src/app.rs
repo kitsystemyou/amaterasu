@@ -1,3 +1,5 @@
+#[cfg(target_os = "windows")]
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use amaterasu_backend::{BackendError, HeadlessBackend, HeadlessNode, PlatformBackend};
@@ -100,7 +102,10 @@ impl<S, M: Send + 'static> App<S, M> {
     ///
     /// On Windows (`target_os = "windows"`), this launches the native Win32/DWM window loop.
     /// On non-Windows hosts, this runs a headless preview mount and prints the rendered tree summary.
-    pub fn run(self) -> Result<(), BackendError> {
+    pub fn run(self) -> Result<(), BackendError>
+    where
+        S: 'static,
+    {
         #[cfg(target_os = "windows")]
         {
             use amaterasu_backend::Win32Backend;
@@ -114,13 +119,20 @@ impl<S, M: Send + 'static> App<S, M> {
             let initial_view = (self.render)(&self.state, &initial_ctx);
             let backend = Win32Backend::new(&initial_view.window)?;
             self.dispatcher.set_wakeup_hook(backend.wakeup_hook());
-            let mut mounted = MountedApp::mount(self, backend)?;
-            while mounted.backend().wait_and_pump_message() {
-                if !mounted.step()? {
+            let mounted = Rc::new(RefCell::new(MountedApp::mount(self, backend)?));
+            let mounted_for_hook = Rc::clone(&mounted);
+            Win32Backend::set_live_step_hook(Some(Rc::new(move || {
+                if let Ok(mut guard) = mounted_for_hook.try_borrow_mut() {
+                    let _ = guard.step();
+                }
+            })));
+            while Win32Backend::pump_one_message() {
+                if !mounted.borrow_mut().step()? {
                     break;
                 }
             }
-            mounted.shutdown();
+            Win32Backend::set_live_step_hook(None);
+            mounted.borrow_mut().shutdown();
             Ok(())
         }
 
@@ -215,13 +227,27 @@ impl<S, B: PlatformBackend, M: Send + 'static> MountedApp<S, B, M> {
         let patches = reconciler.reconcile(&initial_view, viewport, backend.dpi());
         backend.apply_patches(&patches)?;
 
+        let actual_viewport = backend.viewport();
+        if actual_viewport != viewport {
+            let actual_ctx = RenderContext {
+                dpi: backend.dpi(),
+                system_theme: backend.system_theme(),
+                resolved_theme: backend.resolved_theme(),
+                tokens: FluentTokens::for_theme(backend.resolved_theme()),
+                viewport: actual_viewport,
+            };
+            let actual_view = (app.render)(&app.state, &actual_ctx);
+            let adjust_patches = reconciler.reconcile(&actual_view, actual_viewport, backend.dpi());
+            backend.apply_patches(&adjust_patches)?;
+        }
+
         // Re-render once if WindowSpec changed resolved theme or viewport on mount.
         let mut mounted = Self {
             app,
             backend,
             reconciler,
             last_generation: reactive_generation(),
-            last_viewport: viewport,
+            last_viewport: actual_viewport,
             last_dpi: DpiScale::DEFAULT,
             last_system_theme: SystemTheme::Light,
         };

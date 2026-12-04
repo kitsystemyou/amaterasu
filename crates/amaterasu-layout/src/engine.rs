@@ -213,22 +213,83 @@ fn layout_node(node: &LayoutNode, bounds: Rect, result: &mut LayoutResult) {
     }
 
     let free_space = main_avail - used_main;
-    let mut resolved_main = Vec::with_capacity(n);
-    for (idx, m) in measures.iter().enumerate() {
-        let child = &node.children[idx];
-        let mut size = m.base_main;
-        if free_space > 0.0 && total_grow > 0.0 && child.style.flex_grow > 0.0 {
-            size += free_space * (child.style.flex_grow / total_grow);
-        } else if free_space < 0.0 && total_shrink > 0.0 && child.style.flex_shrink > 0.0 {
-            let shrink_amount = (-free_space) * (child.style.flex_shrink / total_shrink);
-            let min_main = if is_row {
-                child.style.min_width
-            } else {
-                child.style.min_height
-            };
-            size = (size - shrink_amount).max(min_main);
+    let mut resolved_main: Vec<f32> = measures.iter().map(|m| m.base_main).collect();
+    if free_space > 0.0 && total_grow > 0.0 {
+        for (idx, m) in measures.iter().enumerate() {
+            let grow = node.children[idx].style.flex_grow.max(0.0);
+            if grow > 0.0 {
+                resolved_main[idx] = m.base_main + free_space * (grow / total_grow);
+            }
         }
-        resolved_main.push(size.max(0.0));
+    } else if free_space < 0.0 && total_shrink > 0.0 {
+        // Standard Flexbox proportional shrink (flex_shrink * base_main) with freeze-and-redistribute.
+        let min_mains: Vec<f32> = (0..n)
+            .map(|idx| {
+                let c = &node.children[idx];
+                (if is_row {
+                    c.style.min_width
+                } else {
+                    c.style.min_height
+                })
+                .max(0.0)
+            })
+            .collect();
+        let mut frozen = vec![false; n];
+        for idx in 0..n {
+            let shrink = node.children[idx].style.flex_shrink.max(0.0);
+            if shrink == 0.0 || measures[idx].base_main <= min_mains[idx] {
+                resolved_main[idx] = measures[idx].base_main.max(min_mains[idx]);
+                frozen[idx] = true;
+            }
+        }
+        loop {
+            let used_frozen: f32 = (0..n)
+                .filter(|&i| frozen[i])
+                .map(|i| {
+                    resolved_main[i] + measures[i].main_margin_start + measures[i].main_margin_end
+                })
+                .sum();
+            let base_unfrozen: f32 = (0..n)
+                .filter(|&i| !frozen[i])
+                .map(|i| {
+                    measures[i].base_main
+                        + measures[i].main_margin_start
+                        + measures[i].main_margin_end
+                })
+                .sum();
+            let deficit = (used_frozen + base_unfrozen + total_gap) - main_avail;
+            if deficit <= 0.0 {
+                break;
+            }
+            let scaled_sum: f32 = (0..n)
+                .filter(|&i| !frozen[i])
+                .map(|i| node.children[i].style.flex_shrink.max(0.0) * measures[i].base_main)
+                .sum();
+            if scaled_sum <= 1e-6 {
+                break;
+            }
+            let mut clamped_any = false;
+            for i in 0..n {
+                if !frozen[i] {
+                    let weight =
+                        node.children[i].style.flex_shrink.max(0.0) * measures[i].base_main;
+                    let candidate = measures[i].base_main - deficit * (weight / scaled_sum);
+                    if candidate <= min_mains[i] {
+                        resolved_main[i] = min_mains[i];
+                        frozen[i] = true;
+                        clamped_any = true;
+                    } else {
+                        resolved_main[i] = candidate;
+                    }
+                }
+            }
+            if !clamped_any {
+                break;
+            }
+        }
+    }
+    for size in &mut resolved_main {
+        *size = size.max(0.0);
     }
 
     let occupied_without_justify: f32 = resolved_main
@@ -403,5 +464,67 @@ mod tests {
         // Child 12: x=20 + 260 - 100 = 180, y=10 + (80-40)/2 = 30, w=100, h=40
         assert_eq!(res.rect(11), Some(Rect::new(20.0, 35.0, 80.0, 30.0)));
         assert_eq!(res.rect(12), Some(Rect::new(180.0, 30.0, 100.0, 40.0)));
+    }
+
+    #[test]
+    fn proportional_shrink_respects_zero_shrink_and_freezes_clamped_children() {
+        let root = LayoutNode::new(
+            20,
+            LayoutStyle {
+                direction: FlexDirection::Column,
+                gap: 8.0,
+                ..Default::default()
+            },
+            Size::ZERO,
+        )
+        .with_children(vec![
+            LayoutNode::new(
+                21,
+                LayoutStyle {
+                    height: Dimension::Px(34.0),
+                    min_height: 34.0,
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                },
+                Size::new(100.0, 34.0),
+            ),
+            LayoutNode::new(
+                22,
+                LayoutStyle {
+                    height: Dimension::Px(1.0),
+                    min_height: 1.0,
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                },
+                Size::new(1.0, 1.0),
+            ),
+            LayoutNode::new(
+                23,
+                LayoutStyle {
+                    min_height: 60.0,
+                    flex_grow: 1.0,
+                    flex_shrink: 1.0,
+                    ..Default::default()
+                },
+                Size::new(100.0, 240.0),
+            ),
+            LayoutNode::new(
+                24,
+                LayoutStyle {
+                    height: Dimension::Px(34.0),
+                    min_height: 34.0,
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                },
+                Size::new(100.0, 34.0),
+            ),
+        ]);
+
+        // Available height = 200; gaps = 24; fixed children = 34 + 1 + 34 = 69 -> list gets 107.
+        let res = compute_layout(&root, Size::new(300.0, 200.0));
+        assert_eq!(res.rect(21), Some(Rect::new(0.0, 0.0, 300.0, 34.0)));
+        assert_eq!(res.rect(22), Some(Rect::new(0.0, 42.0, 300.0, 1.0)));
+        assert_eq!(res.rect(23), Some(Rect::new(0.0, 51.0, 300.0, 107.0)));
+        assert_eq!(res.rect(24), Some(Rect::new(0.0, 166.0, 300.0, 34.0)));
     }
 }

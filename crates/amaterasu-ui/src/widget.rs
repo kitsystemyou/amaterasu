@@ -349,6 +349,7 @@ where
 pub fn spacer() -> ViewNode {
     let mut node = ViewNode::new(WidgetKind::Spacer);
     node.style.flex_grow = 1.0;
+    node.style.flex_shrink = 0.0;
     node
 }
 
@@ -356,6 +357,8 @@ pub fn spacer() -> ViewNode {
 pub fn divider() -> ViewNode {
     let mut node = ViewNode::new(WidgetKind::Divider);
     node.style.height = Dimension::Px(1.0);
+    node.style.min_height = 1.0;
+    node.style.flex_shrink = 0.0;
     node
 }
 

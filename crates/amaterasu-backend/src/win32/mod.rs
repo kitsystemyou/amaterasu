@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use amaterasu_core::{
-    Color, Dip, DpiScale, FluentTokens, HotkeySpec, PhysicalPx, Size, SystemTheme, TrayIconSpec,
-    UiEvent, WindowSpec,
+    Color, ControlState, CornerStyle, Dip, DpiScale, FluentTokens, HotkeySpec, PhysicalPx,
+    PhysicalRect, RoundedShapeSpec, Size, SystemTheme, TrayIconSpec, UiEvent, VisualVariant,
+    WindowSpec, rasterize_rounded_shape,
 };
 use amaterasu_ui::{NativeProps, NodeId, Patch, WidgetKind};
 
@@ -27,19 +28,38 @@ struct ControlEntry {
     props: NativeProps,
 }
 
+#[derive(Clone)]
+struct SharedVisualNode {
+    parent: Option<NodeId>,
+    kind: WidgetKind,
+    props: NativeProps,
+    physical_rect: PhysicalRect,
+    hovered: bool,
+}
+
 struct SharedState {
     events: VecDeque<UiEvent>,
     resolved_theme: SystemTheme,
     min_size_dip: Option<Size>,
     dpi: u32,
+    ui_font_handle: usize,
     light_bg_brush: usize,
     dark_bg_brush: usize,
     light_surface_brush: usize,
     dark_surface_brush: usize,
+    nodes: HashMap<NodeId, SharedVisualNode>,
+    hwnd_to_node: HashMap<usize, NodeId>,
+    draw_order: Vec<NodeId>,
 }
 
 struct SharedBridge {
     state: Mutex<SharedState>,
+}
+
+struct ButtonSubclassData {
+    orig_proc: WNDPROC,
+    node_id: NodeId,
+    bridge: Arc<SharedBridge>,
 }
 
 struct SplitterHwndState {
@@ -147,10 +167,14 @@ impl Win32Backend {
                     resolved_theme,
                     min_size_dip: initial.min_size,
                     dpi: sys_dpi.dpi(),
+                    ui_font_handle: 0,
                     light_bg_brush,
                     dark_bg_brush,
                     light_surface_brush,
                     dark_surface_brush,
+                    nodes: HashMap::new(),
+                    hwnd_to_node: HashMap::new(),
+                    draw_order: Vec::new(),
                 }),
             });
             let bridge_ptr = Arc::into_raw(Arc::clone(&bridge)) as *mut c_void;
@@ -207,6 +231,9 @@ impl Win32Backend {
             }
 
             let ui_font = create_dpi_font(actual_dpi);
+            if let Ok(mut st) = bridge.state.lock() {
+                st.ui_font_handle = ui_font as usize;
+            }
 
             let mut backend = Self {
                 hinstance,
@@ -311,6 +338,9 @@ impl Win32Backend {
             if !new_font.is_null() {
                 let old_font = self.ui_font;
                 self.ui_font = new_font;
+                if let Ok(mut st) = self.bridge.state.lock() {
+                    st.ui_font_handle = new_font as usize;
+                }
                 for entry in self.controls.values() {
                     SendMessageW(entry.hwnd, WM_SETFONT, self.ui_font as WPARAM, 1);
                 }
@@ -332,13 +362,17 @@ impl Win32Backend {
                 // Layout-only nodes do not allocate an extra HWND.
                 return Ok(());
             }
+            WidgetKind::Label if props.surface_fill => {
+                // Surface-filled labels (e.g. pill badges) are painted directly in WM_PAINT.
+                return Ok(());
+            }
             WidgetKind::Label => (
                 "STATIC",
                 WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | SS_NOPREFIX,
             ),
             WidgetKind::Button => (
                 "BUTTON",
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP | BS_PUSHBUTTON,
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW,
             ),
             WidgetKind::TextInput => (
                 "EDIT",
@@ -408,9 +442,34 @@ impl Win32Backend {
             if !self.ui_font.is_null() {
                 SendMessageW(hwnd, WM_SETFONT, self.ui_font as WPARAM, 0);
             }
+            if kind == WidgetKind::Button {
+                let prev_proc_raw = GetWindowLongPtrW(hwnd, GWLP_WNDPROC) as usize;
+                let orig_proc: WNDPROC = if prev_proc_raw != 0 {
+                    Some(std::mem::transmute::<
+                        usize,
+                        unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT,
+                    >(prev_proc_raw))
+                } else {
+                    None
+                };
+                let subclass_data = Box::new(ButtonSubclassData {
+                    orig_proc,
+                    node_id: id,
+                    bridge: Arc::clone(&self.bridge),
+                });
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(subclass_data) as isize);
+                SetWindowLongPtrW(
+                    hwnd,
+                    GWLP_WNDPROC,
+                    button_subclass_proc as *const () as usize as isize,
+                );
+            }
             apply_control_theme(hwnd, kind, self.resolved_theme());
             Self::sync_control_props(hwnd, kind, props);
             self.hwnd_to_node.insert(hwnd as usize, id);
+            if let Ok(mut st) = self.bridge.state.lock() {
+                st.hwnd_to_node.insert(hwnd as usize, id);
+            }
             self.controls.insert(
                 id,
                 ControlEntry {
@@ -427,10 +486,15 @@ impl Win32Backend {
         unsafe {
             EnableWindow(hwnd, if props.disabled { 0 } else { 1 });
             match kind {
-                WidgetKind::Label | WidgetKind::Button | WidgetKind::TextInput => {
+                WidgetKind::Label | WidgetKind::TextInput => {
                     let formatted = format_control_text(kind, &props.text);
                     let text_w = to_wide_null(&formatted);
                     SetWindowTextW(hwnd, text_w.as_ptr());
+                }
+                WidgetKind::Button => {
+                    let text_w = to_wide_null(&props.text);
+                    SetWindowTextW(hwnd, text_w.as_ptr());
+                    InvalidateRect(hwnd, null(), 0);
                 }
                 WidgetKind::Checkbox => {
                     let formatted = format_control_text(kind, &props.text);
@@ -526,12 +590,49 @@ impl PlatformBackend for Win32Backend {
                     needs_redraw = true;
                 }
                 Patch::CreateNode {
-                    id, kind, props, ..
+                    id,
+                    parent,
+                    kind,
+                    props,
+                    ..
                 } => {
+                    if let Ok(mut st) = self.bridge.state.lock() {
+                        st.nodes.insert(
+                            *id,
+                            SharedVisualNode {
+                                parent: *parent,
+                                kind: *kind,
+                                props: props.clone(),
+                                physical_rect: PhysicalRect::default(),
+                                hovered: false,
+                            },
+                        );
+                        st.draw_order.push(*id);
+                    }
                     self.create_control(*id, *kind, props)?;
                     needs_redraw = true;
                 }
                 Patch::UpdateProps { id, props } => {
+                    let mut kind_opt = None;
+                    if let Ok(mut st) = self.bridge.state.lock()
+                        && let Some(node) = st.nodes.get_mut(id)
+                    {
+                        node.props = props.clone();
+                        kind_opt = Some(node.kind);
+                    }
+                    if kind_opt == Some(WidgetKind::Label) {
+                        if props.surface_fill {
+                            if let Some(entry) = self.controls.remove(id) {
+                                self.hwnd_to_node.remove(&(entry.hwnd as usize));
+                                if let Ok(mut st) = self.bridge.state.lock() {
+                                    st.hwnd_to_node.remove(&(entry.hwnd as usize));
+                                }
+                                unsafe { DestroyWindow(entry.hwnd) };
+                            }
+                        } else if !self.controls.contains_key(id) {
+                            self.create_control(*id, WidgetKind::Label, props)?;
+                        }
+                    }
                     if let Some(entry) = self.controls.get_mut(id) {
                         entry.props = props.clone();
                         let hwnd = entry.hwnd;
@@ -539,24 +640,36 @@ impl PlatformBackend for Win32Backend {
                         unsafe {
                             Self::sync_control_props(hwnd, kind, props);
                         }
-                        needs_redraw = true;
                     }
+                    needs_redraw = true;
                 }
                 Patch::SetLayout {
                     id, physical_rect, ..
                 } => {
+                    if let Ok(mut st) = self.bridge.state.lock()
+                        && let Some(node) = st.nodes.get_mut(id)
+                    {
+                        node.physical_rect = *physical_rect;
+                    }
                     if let Some(entry) = self.controls.get(id) {
                         layout_updates.push((entry.hwnd, *physical_rect));
                     }
                 }
                 Patch::RemoveNode { id } => {
+                    if let Ok(mut st) = self.bridge.state.lock() {
+                        st.nodes.remove(id);
+                        st.draw_order.retain(|existing| existing != id);
+                    }
                     if let Some(entry) = self.controls.remove(id) {
                         self.hwnd_to_node.remove(&(entry.hwnd as usize));
+                        if let Ok(mut st) = self.bridge.state.lock() {
+                            st.hwnd_to_node.remove(&(entry.hwnd as usize));
+                        }
                         unsafe {
                             DestroyWindow(entry.hwnd);
                         }
-                        needs_redraw = true;
                     }
+                    needs_redraw = true;
                 }
                 Patch::SyncTray(tray) => {
                     self.sync_tray(tray.as_ref());
@@ -696,6 +809,9 @@ impl PlatformBackend for Win32Backend {
             .unwrap_or((0, 0, 0, 0));
 
         unsafe {
+            if let Ok(mut st) = self.bridge.state.lock() {
+                st.ui_font_handle = 0;
+            }
             let ptr = GetWindowLongPtrW(self.main_hwnd, GWLP_USERDATA);
             if ptr != 0 {
                 SetWindowLongPtrW(self.main_hwnd, GWLP_USERDATA, 0);
@@ -713,7 +829,7 @@ impl PlatformBackend for Win32Backend {
 
 fn format_control_text(kind: WidgetKind, raw: &str) -> String {
     match kind {
-        WidgetKind::Button | WidgetKind::Checkbox => raw.replace('&', "&&"),
+        WidgetKind::Checkbox => raw.replace('&', "&&"),
         _ => raw.to_string(),
     }
 }
@@ -819,7 +935,7 @@ unsafe fn create_dpi_font(dpi: DpiScale) -> HFONT {
 
 unsafe fn apply_control_theme(hwnd: HWND, kind: WidgetKind, resolved: SystemTheme) {
     let theme_name = match kind {
-        WidgetKind::Button | WidgetKind::TextInput | WidgetKind::ListView => match resolved {
+        WidgetKind::TextInput | WidgetKind::ListView => match resolved {
             SystemTheme::Dark => Some("DarkMode_Explorer"),
             SystemTheme::Light => Some("Explorer"),
         },
@@ -884,6 +1000,438 @@ fn parent_theme_and_dpi(hwnd: HWND) -> (SystemTheme, DpiScale) {
         SystemTheme::Light
     };
     (theme, dpi)
+}
+
+fn find_backdrop_color(
+    nodes: &HashMap<NodeId, SharedVisualNode>,
+    node_id: NodeId,
+    tokens: &FluentTokens,
+) -> Color {
+    let mut cursor = nodes.get(&node_id).and_then(|n| n.parent);
+    while let Some(pid) = cursor {
+        if let Some(parent) = nodes.get(&pid) {
+            if parent.kind == WidgetKind::Container && parent.props.surface_fill {
+                return tokens.surface;
+            }
+            cursor = parent.parent;
+        } else {
+            break;
+        }
+    }
+    tokens.background
+}
+
+unsafe fn create_topdown_dib(hdc: HDC, width: i32, height: i32) -> Option<(HBITMAP, *mut u32)> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as DWORD,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [RGBQUAD {
+            rgbBlue: 0,
+            rgbGreen: 0,
+            rgbRed: 0,
+            rgbReserved: 0,
+        }],
+    };
+    let mut bits: *mut c_void = null_mut();
+    let bmp = unsafe { CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
+    if bmp.is_null() || bits.is_null() {
+        if !bmp.is_null() {
+            unsafe { DeleteObject(bmp as HGDIOBJ) };
+        }
+        None
+    } else {
+        Some((bmp, bits.cast::<u32>()))
+    }
+}
+
+fn blit_bgra_rect(
+    dst: &mut [u32],
+    dst_w: usize,
+    dst_h: usize,
+    src: &[u32],
+    src_rect: PhysicalRect,
+) {
+    if src_rect.width <= 0 || src_rect.height <= 0 {
+        return;
+    }
+    let sw = src_rect.width as usize;
+    let sh = src_rect.height as usize;
+    for sy in 0..sh {
+        let dy = src_rect.y + sy as i32;
+        if dy < 0 || dy >= dst_h as i32 {
+            continue;
+        }
+        let dx_start = src_rect.x.max(0) as usize;
+        let dx_end = (src_rect.x + src_rect.width).min(dst_w as i32);
+        if dx_end <= dx_start as i32 {
+            continue;
+        }
+        let sx_start = (dx_start as i32 - src_rect.x) as usize;
+        let count = dx_end as usize - dx_start;
+        let dst_idx = (dy as usize) * dst_w + dx_start;
+        let src_idx = sy * sw + sx_start;
+        dst[dst_idx..dst_idx + count].copy_from_slice(&src[src_idx..src_idx + count]);
+    }
+}
+
+unsafe fn paint_main_window(hwnd: HWND, bridge: &SharedBridge) {
+    let mut ps: PAINTSTRUCT = unsafe { zeroed() };
+    let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+    let mut client: RECT = unsafe { zeroed() };
+    unsafe { GetClientRect(hwnd, &mut client) };
+    let cw = (client.right - client.left).max(1);
+    let ch = (client.bottom - client.top).max(1);
+
+    let (tokens, dpi, font_handle, surfaces) = {
+        let Ok(st) = bridge.state.lock() else {
+            unsafe { EndPaint(hwnd, &ps) };
+            return;
+        };
+        let tokens = FluentTokens::for_theme(st.resolved_theme);
+        let dpi = DpiScale::from_dpi(st.dpi);
+        let mut items = Vec::new();
+        for &id in &st.draw_order {
+            if let Some(node) = st.nodes.get(&id) {
+                let is_surface_card = node.kind == WidgetKind::Container && node.props.surface_fill;
+                let is_pill_badge = node.kind == WidgetKind::Label && node.props.surface_fill;
+                if (is_surface_card || is_pill_badge)
+                    && node.physical_rect.width > 0
+                    && node.physical_rect.height > 0
+                {
+                    let backdrop = find_backdrop_color(&st.nodes, id, &tokens);
+                    items.push((id, node.clone(), backdrop));
+                }
+            }
+        }
+        (tokens, dpi, st.ui_font_handle, items)
+    };
+
+    let Some((bmp, bits_ptr)) = (unsafe { create_topdown_dib(hdc, cw, ch) }) else {
+        unsafe { EndPaint(hwnd, &ps) };
+        return;
+    };
+
+    let w_usize = cw as usize;
+    let h_usize = ch as usize;
+    let total_pixels = w_usize * h_usize;
+    let mem_dc = unsafe { CreateCompatibleDC(hdc) };
+    let prev_bmp = unsafe { SelectObject(mem_dc, bmp as HGDIOBJ) };
+    let prev_font = if font_handle != 0 {
+        unsafe { SelectObject(mem_dc, font_handle as HGDIOBJ) }
+    } else {
+        null_mut()
+    };
+
+    let mut frame_buf = vec![tokens.background.to_bgra_u32(); total_pixels];
+    let mut badge_texts: Vec<(PhysicalRect, String, Color)> = Vec::new();
+
+    for (_id, node, backdrop) in &surfaces {
+        let rw = node.physical_rect.width as usize;
+        let rh = node.physical_rect.height as usize;
+        let radius_px = node
+            .props
+            .corner_style
+            .resolve_radius_px(rw as f32, rh as f32, dpi);
+        let (fill, border_color, border_w_dip, text_color) = if node.kind == WidgetKind::Container {
+            (tokens.surface, tokens.border, 1.0, tokens.text_primary)
+        } else if node.props.variant == VisualVariant::Standard {
+            (
+                tokens.surface_hover,
+                tokens.border,
+                1.0,
+                tokens.text_primary,
+            )
+        } else {
+            let p = tokens.resolve_palette(node.props.variant, ControlState::Normal);
+            (p.fill, p.border, p.border_width_dip, p.text)
+        };
+        let mut local_buf = vec![0u32; rw * rh];
+        rasterize_rounded_shape(
+            &RoundedShapeSpec {
+                width: rw,
+                height: rh,
+                backdrop: *backdrop,
+                fill,
+                border_color,
+                corner_radius_px: radius_px,
+                border_width_px: border_w_dip * dpi.scale_factor(),
+                is_circle: node.props.corner_style == CornerStyle::Circle,
+                focus_ring: None,
+            },
+            &mut local_buf,
+        );
+        blit_bgra_rect(
+            &mut frame_buf,
+            w_usize,
+            h_usize,
+            &local_buf,
+            node.physical_rect,
+        );
+
+        if node.kind == WidgetKind::Label && !node.props.text.is_empty() {
+            badge_texts.push((node.physical_rect, node.props.text.clone(), text_color));
+        }
+    }
+
+    unsafe {
+        std::ptr::copy_nonoverlapping(frame_buf.as_ptr(), bits_ptr, total_pixels);
+        SetBkMode(mem_dc, TRANSPARENT);
+        for (rect, text, color) in badge_texts {
+            SetTextColor(mem_dc, color.to_colorref());
+            let mut rc = RECT {
+                left: rect.x,
+                top: rect.y,
+                right: rect.x + rect.width,
+                bottom: rect.y + rect.height,
+            };
+            let wide = to_wide_null(&text);
+            DrawTextW(
+                mem_dc,
+                wide.as_ptr(),
+                -1,
+                &mut rc,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+        }
+        BitBlt(hdc, 0, 0, cw, ch, mem_dc, 0, 0, SRCCOPY);
+        if !prev_font.is_null() {
+            SelectObject(mem_dc, prev_font);
+        }
+        SelectObject(mem_dc, prev_bmp);
+        DeleteDC(mem_dc);
+        DeleteObject(bmp as HGDIOBJ);
+        EndPaint(hwnd, &ps);
+    }
+}
+
+unsafe fn paint_owner_draw_button(dis: &DRAWITEMSTRUCT, bridge: &SharedBridge) {
+    let w = (dis.rcItem.right - dis.rcItem.left).max(1);
+    let h = (dis.rcItem.bottom - dis.rcItem.top).max(1);
+    let node_id = NodeId(dis.CtlID as u64);
+
+    let (props, hovered, backdrop, tokens, dpi, font_handle) = {
+        let Ok(st) = bridge.state.lock() else {
+            return;
+        };
+        let Some(node) = st.nodes.get(&node_id) else {
+            return;
+        };
+        let tokens = FluentTokens::for_theme(st.resolved_theme);
+        let dpi = DpiScale::from_dpi(st.dpi);
+        let backdrop = find_backdrop_color(&st.nodes, node_id, &tokens);
+        (
+            node.props.clone(),
+            node.hovered,
+            backdrop,
+            tokens,
+            dpi,
+            st.ui_font_handle,
+        )
+    };
+
+    let state = if props.disabled || (dis.itemState & ODS_DISABLED) != 0 {
+        ControlState::Disabled
+    } else if (dis.itemState & ODS_SELECTED) != 0 {
+        ControlState::Pressed
+    } else if hovered {
+        ControlState::Hovered
+    } else {
+        ControlState::Normal
+    };
+
+    let palette = tokens.resolve_palette(props.variant, state);
+    let radius_px = props
+        .corner_style
+        .resolve_radius_px(w as f32, h as f32, dpi);
+    let focus_ring = if (dis.itemState & ODS_FOCUS) != 0 && !props.disabled {
+        Some(tokens.focus_ring)
+    } else {
+        None
+    };
+
+    let w_usize = w as usize;
+    let h_usize = h as usize;
+    let total_pixels = w_usize * h_usize;
+    let mut pixel_buf = vec![0u32; total_pixels];
+    rasterize_rounded_shape(
+        &RoundedShapeSpec {
+            width: w_usize,
+            height: h_usize,
+            backdrop,
+            fill: palette.fill,
+            border_color: palette.border,
+            corner_radius_px: radius_px,
+            border_width_px: palette.border_width_dip * dpi.scale_factor(),
+            is_circle: props.corner_style == CornerStyle::Circle,
+            focus_ring,
+        },
+        &mut pixel_buf,
+    );
+
+    let Some((bmp, bits_ptr)) = (unsafe { create_topdown_dib(dis.hDC, w, h) }) else {
+        return;
+    };
+
+    unsafe {
+        std::ptr::copy_nonoverlapping(pixel_buf.as_ptr(), bits_ptr, total_pixels);
+        let mem_dc = CreateCompatibleDC(dis.hDC);
+        let prev_bmp = SelectObject(mem_dc, bmp as HGDIOBJ);
+        let prev_font = if font_handle != 0 {
+            SelectObject(mem_dc, font_handle as HGDIOBJ)
+        } else {
+            null_mut()
+        };
+
+        SetBkMode(mem_dc, TRANSPARENT);
+        SetTextColor(mem_dc, palette.text.to_colorref());
+        let mut text_rc = RECT {
+            left: 4,
+            top: 0,
+            right: (w - 4).max(4),
+            bottom: h,
+        };
+        let wide = to_wide_null(&props.text);
+        DrawTextW(
+            mem_dc,
+            wide.as_ptr(),
+            -1,
+            &mut text_rc,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+        );
+
+        BitBlt(
+            dis.hDC,
+            dis.rcItem.left,
+            dis.rcItem.top,
+            w,
+            h,
+            mem_dc,
+            0,
+            0,
+            SRCCOPY,
+        );
+
+        if !prev_font.is_null() {
+            SelectObject(mem_dc, prev_font);
+        }
+        SelectObject(mem_dc, prev_bmp);
+        DeleteDC(mem_dc);
+        DeleteObject(bmp as HGDIOBJ);
+    }
+}
+
+unsafe extern "system" fn button_subclass_proc(
+    hwnd: HWND,
+    msg: UINT,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let data_ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut ButtonSubclassData;
+    if data_ptr.is_null() {
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    let data = unsafe { &*data_ptr };
+    let orig_proc = data.orig_proc;
+
+    match msg {
+        WM_SETCURSOR => {
+            let enabled = data
+                .bridge
+                .state
+                .lock()
+                .ok()
+                .and_then(|st| st.nodes.get(&data.node_id).map(|n| !n.props.disabled))
+                .unwrap_or(true);
+            if enabled {
+                unsafe { SetCursor(LoadCursorW(null_mut(), IDC_HAND)) };
+                return 1;
+            }
+        }
+        WM_MOUSEMOVE => {
+            let became_hovered = data
+                .bridge
+                .state
+                .lock()
+                .ok()
+                .and_then(|mut st| {
+                    st.nodes.get_mut(&data.node_id).map(|node| {
+                        if !node.hovered {
+                            node.hovered = true;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                })
+                .unwrap_or(false);
+            if became_hovered {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as DWORD,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                unsafe {
+                    TrackMouseEvent(&mut tme);
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            }
+        }
+        WM_MOUSELEAVE => {
+            let left_hover = data
+                .bridge
+                .state
+                .lock()
+                .ok()
+                .and_then(|mut st| {
+                    st.nodes.get_mut(&data.node_id).map(|node| {
+                        if node.hovered {
+                            node.hovered = false;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                })
+                .unwrap_or(false);
+            if left_hover {
+                unsafe { InvalidateRect(hwnd, null(), 0) };
+            }
+        }
+        WM_NCDESTROY => {
+            let res = if orig_proc.is_some() {
+                unsafe { CallWindowProcW(orig_proc, hwnd, msg, wparam, lparam) }
+            } else {
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            };
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                drop(Box::from_raw(data_ptr));
+            }
+            return res;
+        }
+        _ => {}
+    }
+
+    if orig_proc.is_some() {
+        unsafe { CallWindowProcW(orig_proc, hwnd, msg, wparam, lparam) }
+    } else {
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
 }
 
 unsafe extern "system" fn splitter_wnd_proc(
@@ -1118,52 +1666,70 @@ unsafe extern "system" fn window_proc(
     };
 
     match msg {
-        WM_ERASEBKGND => {
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
             if !bridge_ptr.is_null() {
                 let bridge = unsafe { &*bridge_ptr };
-                let (theme, l_brush, d_brush) = bridge
-                    .state
-                    .lock()
-                    .map(|st| (st.resolved_theme, st.light_bg_brush, st.dark_bg_brush))
-                    .unwrap_or((SystemTheme::Light, 0, 0));
-                let brush = match theme {
-                    SystemTheme::Dark => d_brush as HBRUSH,
-                    SystemTheme::Light => l_brush as HBRUSH,
-                };
-                if !brush.is_null() {
-                    let mut rc = RECT {
-                        left: 0,
-                        top: 0,
-                        right: 0,
-                        bottom: 0,
-                    };
-                    unsafe {
-                        GetClientRect(hwnd, &mut rc);
-                        FillRect(wparam as HDC, &rc, brush);
-                    }
-                    return 1;
-                }
+                unsafe { paint_main_window(hwnd, bridge) };
+                0
+            } else {
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_DRAWITEM => {
+            if !bridge_ptr.is_null() && lparam != 0 {
+                let bridge = unsafe { &*bridge_ptr };
+                let dis = unsafe { &*(lparam as *const DRAWITEMSTRUCT) };
+                unsafe { paint_owner_draw_button(dis, bridge) };
+                1
+            } else {
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             if !bridge_ptr.is_null() {
                 let bridge = unsafe { &*bridge_ptr };
-                let (theme, l_brush, d_brush) = bridge
+                let (theme, l_brush, d_brush, l_surf, d_surf, in_card) = bridge
                     .state
                     .lock()
-                    .map(|st| (st.resolved_theme, st.light_bg_brush, st.dark_bg_brush))
-                    .unwrap_or((SystemTheme::Light, 0, 0));
+                    .map(|st| {
+                        let in_card = st
+                            .hwnd_to_node
+                            .get(&(lparam as usize))
+                            .copied()
+                            .is_some_and(|nid| {
+                                let tokens = FluentTokens::for_theme(st.resolved_theme);
+                                find_backdrop_color(&st.nodes, nid, &tokens) == tokens.surface
+                            });
+                        (
+                            st.resolved_theme,
+                            st.light_bg_brush,
+                            st.dark_bg_brush,
+                            st.light_surface_brush,
+                            st.dark_surface_brush,
+                            in_card,
+                        )
+                    })
+                    .unwrap_or((SystemTheme::Light, 0, 0, 0, 0, false));
                 let tokens = FluentTokens::for_theme(theme);
-                let brush = match theme {
-                    SystemTheme::Dark => d_brush as HBRUSH,
-                    SystemTheme::Light => l_brush as HBRUSH,
+                let (brush, bk_color) = if in_card {
+                    let b = match theme {
+                        SystemTheme::Dark => d_surf as HBRUSH,
+                        SystemTheme::Light => l_surf as HBRUSH,
+                    };
+                    (b, tokens.surface.to_colorref())
+                } else {
+                    let b = match theme {
+                        SystemTheme::Dark => d_brush as HBRUSH,
+                        SystemTheme::Light => l_brush as HBRUSH,
+                    };
+                    (b, tokens.background.to_colorref())
                 };
                 if !brush.is_null() {
                     let hdc = wparam as HDC;
                     unsafe {
                         SetTextColor(hdc, tokens.text_primary.to_colorref());
-                        SetBkColor(hdc, tokens.background.to_colorref());
+                        SetBkColor(hdc, bk_color);
                     }
                     return brush as LRESULT;
                 }
@@ -1225,18 +1791,22 @@ unsafe extern "system" fn window_proc(
             let ctrl_hwnd = lparam as HWND;
             match code {
                 BN_CLICKED => {
-                    let check_state = unsafe { SendMessageW(ctrl_hwnd, BM_GETCHECK, 0, 0) };
-                    if check_state == BST_CHECKED as isize || check_state == BST_UNCHECKED as isize
-                    {
-                        let style = unsafe { GetWindowLongPtrW(ctrl_hwnd, GWL_STYLE) } as DWORD;
-                        if (style & 0x0F) == BS_AUTOCHECKBOX {
-                            push_event(UiEvent::CheckedChanged {
-                                target: control_id,
-                                checked: check_state == BST_CHECKED as isize,
-                            });
-                        } else {
-                            push_event(UiEvent::Click { target: control_id });
-                        }
+                    let kind_opt = if !bridge_ptr.is_null() {
+                        let bridge = unsafe { &*bridge_ptr };
+                        bridge
+                            .state
+                            .lock()
+                            .ok()
+                            .and_then(|st| st.nodes.get(&NodeId(control_id)).map(|n| n.kind))
+                    } else {
+                        None
+                    };
+                    if kind_opt == Some(WidgetKind::Checkbox) {
+                        let check_state = unsafe { SendMessageW(ctrl_hwnd, BM_GETCHECK, 0, 0) };
+                        push_event(UiEvent::CheckedChanged {
+                            target: control_id,
+                            checked: check_state == BST_CHECKED as isize,
+                        });
                     } else {
                         push_event(UiEvent::Click { target: control_id });
                     }

@@ -52,6 +52,7 @@ jobs:
           cargo run --example counter
           cargo run --example todo_app
           cargo run --example headless_test_demo
+          cargo run --example modern_rounded
 
   doc:
     name: Documentation Check

@@ -1,4 +1,9 @@
-#![allow(non_camel_case_types, non_snake_case, dead_code)]
+#![allow(
+    non_camel_case_types,
+    non_snake_case,
+    dead_code,
+    clippy::upper_case_acronyms
+)]
 
 use std::ffi::c_void;
 
@@ -8,6 +13,7 @@ pub type HMENU = *mut c_void;
 pub type HICON = *mut c_void;
 pub type HCURSOR = *mut c_void;
 pub type HBRUSH = *mut c_void;
+pub type HBITMAP = *mut c_void;
 pub type HDC = *mut c_void;
 pub type HFONT = *mut c_void;
 pub type HDWP = *mut c_void;
@@ -16,7 +22,9 @@ pub type LPARAM = isize;
 pub type WPARAM = usize;
 pub type LRESULT = isize;
 pub type ATOM = u16;
+pub type WORD = u16;
 pub type BOOL = i32;
+pub type LONG = i32;
 pub type UINT = u32;
 pub type DWORD = u32;
 pub type HRESULT = i32;
@@ -27,6 +35,7 @@ pub const SW_SHOW: i32 = 5;
 pub const CS_VREDRAW: UINT = 0x0001;
 pub const CS_HREDRAW: UINT = 0x0002;
 pub const IDC_ARROW: *const u16 = 32512 as *const u16;
+pub const IDC_HAND: *const u16 = 32649usize as *const u16;
 pub const IDC_SIZEWE: *const u16 = 32644 as *const u16;
 pub const IDC_SIZENS: *const u16 = 32645 as *const u16;
 
@@ -42,6 +51,7 @@ pub const WS_CLIPSIBLINGS: DWORD = 0x04000000;
 
 pub const BS_PUSHBUTTON: DWORD = 0x00000000;
 pub const BS_AUTOCHECKBOX: DWORD = 0x00000003;
+pub const BS_OWNERDRAW: DWORD = 0x0000000B;
 pub const ES_AUTOHSCROLL: DWORD = 0x00000080;
 pub const LBS_NOTIFY: DWORD = 0x00000001;
 pub const LBS_NOINTEGRALHEIGHT: DWORD = 0x0100;
@@ -69,6 +79,7 @@ pub const WM_ERASEBKGND: UINT = 0x0014;
 pub const WM_SETTINGCHANGE: UINT = 0x001A;
 pub const WM_SETCURSOR: UINT = 0x0020;
 pub const WM_GETMINMAXINFO: UINT = 0x0024;
+pub const WM_DRAWITEM: UINT = 0x002B;
 pub const WM_SETFONT: UINT = 0x0030;
 pub const WM_NCDESTROY: UINT = 0x0082;
 pub const WM_COMMAND: UINT = 0x0111;
@@ -101,6 +112,7 @@ pub const RDW_ERASE: UINT = 0x0004;
 pub const RDW_ALLCHILDREN: UINT = 0x0080;
 
 pub const GWL_STYLE: i32 = -16;
+pub const GWLP_WNDPROC: i32 = -4;
 pub const GWLP_USERDATA: i32 = -21;
 
 pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
@@ -117,6 +129,21 @@ pub const NIF_TIP: UINT = 0x00000004;
 pub const DEFAULT_CHARSET: DWORD = 1;
 pub const CLEARTYPE_QUALITY: DWORD = 5;
 pub const FW_NORMAL: i32 = 400;
+
+pub const ODS_SELECTED: UINT = 0x0001;
+pub const ODS_DISABLED: UINT = 0x0004;
+pub const ODS_FOCUS: UINT = 0x0010;
+
+pub const DT_CENTER: UINT = 0x00000001;
+pub const DT_VCENTER: UINT = 0x00000004;
+pub const DT_SINGLELINE: UINT = 0x00000020;
+pub const DT_NOPREFIX: UINT = 0x00000800;
+pub const DT_END_ELLIPSIS: UINT = 0x00008000;
+
+pub const TRANSPARENT: i32 = 1;
+pub const SRCCOPY: DWORD = 0x00CC0020;
+pub const BI_RGB: DWORD = 0;
+pub const DIB_RGB_COLORS: UINT = 0;
 
 pub const HKEY_CURRENT_USER: *mut c_void = 0x8000_0001usize as *mut c_void;
 pub const RRF_RT_REG_DWORD: DWORD = 0x0000_0010;
@@ -170,6 +197,48 @@ pub struct PAINTSTRUCT {
     pub fRestore: BOOL,
     pub fIncUpdate: BOOL,
     pub rgbReserved: [u8; 32],
+}
+
+#[repr(C)]
+pub struct DRAWITEMSTRUCT {
+    pub CtlType: UINT,
+    pub CtlID: UINT,
+    pub itemID: UINT,
+    pub itemAction: UINT,
+    pub itemState: UINT,
+    pub hwndItem: HWND,
+    pub hDC: HDC,
+    pub rcItem: RECT,
+    pub itemData: usize,
+}
+
+#[repr(C)]
+pub struct BITMAPINFOHEADER {
+    pub biSize: DWORD,
+    pub biWidth: LONG,
+    pub biHeight: LONG,
+    pub biPlanes: WORD,
+    pub biBitCount: WORD,
+    pub biCompression: DWORD,
+    pub biSizeImage: DWORD,
+    pub biXPelsPerMeter: LONG,
+    pub biYPelsPerMeter: LONG,
+    pub biClrUsed: DWORD,
+    pub biClrImportant: DWORD,
+}
+
+#[repr(C)]
+pub struct RGBQUAD {
+    pub rgbBlue: u8,
+    pub rgbGreen: u8,
+    pub rgbRed: u8,
+    pub rgbReserved: u8,
+}
+
+#[repr(C)]
+pub struct BITMAPINFO {
+    pub bmiHeader: BITMAPINFOHEADER,
+    pub bmiColors: [RGBQUAD; 1],
 }
 
 #[repr(C)]
@@ -294,6 +363,20 @@ unsafe extern "system" {
     pub fn TranslateMessage(lpMsg: *const MSG) -> BOOL;
     pub fn DispatchMessageW(lpMsg: *const MSG) -> LRESULT;
     pub fn DefWindowProcW(hWnd: HWND, Msg: UINT, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
+    pub fn CallWindowProcW(
+        lpPrevWndFunc: WNDPROC,
+        hWnd: HWND,
+        Msg: UINT,
+        wParam: WPARAM,
+        lParam: LPARAM,
+    ) -> LRESULT;
+    pub fn DrawTextW(
+        hdc: HDC,
+        lpchText: *const u16,
+        cchText: i32,
+        lprc: *mut RECT,
+        format: UINT,
+    ) -> i32;
     pub fn PostQuitMessage(nExitCode: i32);
     pub fn PostMessageW(hWnd: HWND, Msg: UINT, wParam: WPARAM, lParam: LPARAM) -> BOOL;
     pub fn SendMessageW(hWnd: HWND, Msg: UINT, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
@@ -323,6 +406,29 @@ unsafe extern "system" {
 unsafe extern "system" {
     pub fn CreateSolidBrush(color: u32) -> HBRUSH;
     pub fn DeleteObject(ho: HGDIOBJ) -> BOOL;
+    pub fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
+    pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
+    pub fn DeleteDC(hdc: HDC) -> BOOL;
+    pub fn CreateDIBSection(
+        hdc: HDC,
+        pbmi: *const BITMAPINFO,
+        usage: UINT,
+        ppvBits: *mut *mut c_void,
+        hSection: *mut c_void,
+        offset: DWORD,
+    ) -> HBITMAP;
+    pub fn BitBlt(
+        hdc: HDC,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        hdcSrc: HDC,
+        x1: i32,
+        y1: i32,
+        rop: DWORD,
+    ) -> BOOL;
+    pub fn SetBkMode(hdc: HDC, mode: i32) -> i32;
     pub fn SetTextColor(hdc: HDC, color: u32) -> u32;
     pub fn SetBkColor(hdc: HDC, color: u32) -> u32;
     pub fn CreateFontW(

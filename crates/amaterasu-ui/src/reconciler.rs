@@ -432,4 +432,53 @@ mod tests {
                 .any(|p| matches!(p, Patch::SetLayout { id, .. } if *id == btn_id))
         );
     }
+
+    #[test]
+    fn rounded_styles_and_variants_emit_update_props() {
+        use crate::widget::{badge, card, circle_button, pill_button};
+        use amaterasu_core::{CornerStyle, VisualVariant};
+
+        let mut reconciler = Reconciler::new();
+        let viewport = Size::new(400.0, 300.0);
+        let dpi = DpiScale::DEFAULT;
+
+        let build = |accent: bool| {
+            let play = if accent {
+                circle_button("▶", 40.0).key("play").accent()
+            } else {
+                circle_button("▶", 40.0).key("play").subtle()
+            };
+            let root = card()
+                .key("card")
+                .child(badge("Ready").key("badge"))
+                .child(pill_button("Generate").key("gen").outline())
+                .child(play);
+            WindowView::new("Rounded", 400.0, 300.0, root)
+        };
+
+        let p1 = reconciler.reconcile(&build(false), viewport, dpi);
+        assert!(p1.iter().any(|p| matches!(
+            p,
+            Patch::CreateNode { key, props, .. }
+                if key.as_deref() == Some("gen")
+                    && props.corner_style == CornerStyle::Pill
+                    && props.variant == VisualVariant::Outline
+        )));
+        assert!(p1.iter().any(|p| matches!(
+            p,
+            Patch::CreateNode { key, props, .. }
+                if key.as_deref() == Some("badge")
+                    && props.corner_style == CornerStyle::Pill
+                    && props.surface_fill
+        )));
+
+        let p2 = reconciler.reconcile(&build(true), viewport, dpi);
+        assert!(!p2.iter().any(|p| matches!(p, Patch::CreateNode { .. })));
+        assert!(p2.iter().any(|p| matches!(
+            p,
+            Patch::UpdateProps { props, .. }
+                if props.corner_style == CornerStyle::Circle
+                    && props.variant == VisualVariant::Accent
+        )));
+    }
 }

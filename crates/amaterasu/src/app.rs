@@ -635,4 +635,53 @@ mod tests {
         assert!((session.state().left_w.get() - 260.0).abs() < 0.01);
         assert_eq!(session.state().drag_ended.get(), 1);
     }
+
+    #[test]
+    fn modern_rounded_widgets_and_layout() {
+        let playing = Signal::new(false);
+        let app = App::new(playing, |playing, _ctx| {
+            let p = playing.clone();
+            WindowView::new(
+                "Rounded Panel",
+                460.0,
+                300.0,
+                card()
+                    .key("panel-card")
+                    .gap(10.0)
+                    .child(badge(if playing.get() { "Playing" } else { "Idle" }).key("badge"))
+                    .child(
+                        h_stack()
+                            .gap(8.0)
+                            .child(
+                                circle_button("▶", 40.0)
+                                    .key("play-circle")
+                                    .accent()
+                                    .on_click(move || p.update(|v| *v = !*v)),
+                            )
+                            .child(pill_button("Generate").key("gen-pill").subtle())
+                            .child(button("Outline").key("out-btn").outline()),
+                    ),
+            )
+        });
+
+        let mut session = app.mount_headless();
+        let card_node = session.node("panel-card").expect("panel-card");
+        assert_eq!(card_node.props.corner_style, CornerStyle::Rounded(12));
+        assert!(card_node.props.surface_fill);
+
+        let circle_rect = session.rect("play-circle").expect("circle rect");
+        assert_eq!(circle_rect.width, 40.0);
+        assert_eq!(circle_rect.height, 40.0);
+
+        let pill = session.node("gen-pill").expect("pill");
+        assert_eq!(pill.props.corner_style, CornerStyle::Pill);
+        assert_eq!(pill.props.variant, VisualVariant::Subtle);
+
+        let out = session.node("out-btn").expect("out-btn");
+        assert_eq!(out.props.corner_style, CornerStyle::Rounded(6));
+        assert_eq!(out.props.variant, VisualVariant::Outline);
+
+        session.click("play-circle");
+        assert_eq!(session.node("badge").expect("badge").props.text, "Playing");
+    }
 }

@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use amaterasu_core::{
-    A11yProps, A11yRole, Backdrop, Edges, HotkeySpec, Size, ThemeMode, TrayIconSpec, WindowSpec,
+    A11yProps, A11yRole, Backdrop, CornerStyle, Edges, HotkeySpec, Size, ThemeMode, TrayIconSpec,
+    VisualVariant, WindowSpec,
 };
 use amaterasu_layout::{AlignItems, Dimension, FlexDirection, JustifyContent, LayoutStyle};
 
@@ -59,6 +60,9 @@ pub struct NativeProps {
     pub items: Vec<String>,
     pub selected_index: Option<usize>,
     pub disabled: bool,
+    pub corner_style: CornerStyle,
+    pub variant: VisualVariant,
+    pub surface_fill: bool,
     pub a11y: A11yProps,
 }
 
@@ -241,6 +245,70 @@ impl ViewNode {
         self
     }
 
+    /// Sets the corner curvature style for this control or surface container.
+    pub fn corner_style(mut self, corner_style: CornerStyle) -> Self {
+        self.props.corner_style = corner_style;
+        self
+    }
+
+    /// Applies rounded corners with the given radius in DIPs.
+    pub fn rounded(mut self, radius_dip: u16) -> Self {
+        self.props.corner_style = CornerStyle::Rounded(radius_dip);
+        self
+    }
+
+    /// Applies a capsule / pill corner shape.
+    pub fn pill(mut self) -> Self {
+        self.props.corner_style = CornerStyle::Pill;
+        self
+    }
+
+    /// Applies a true circular shape with fixed width and height in DIPs.
+    pub fn circle(mut self, diameter_dip: f32) -> Self {
+        self.props.corner_style = CornerStyle::Circle;
+        self.style.width = Dimension::Px(diameter_dip);
+        self.style.height = Dimension::Px(diameter_dip);
+        self.style.min_width = diameter_dip;
+        self.style.min_height = diameter_dip;
+        self
+    }
+
+    /// Reverts the control to sharp 90-degree corners.
+    pub fn sharp(mut self) -> Self {
+        self.props.corner_style = CornerStyle::Sharp;
+        self
+    }
+
+    /// Sets the Fluent visual variant for this control.
+    pub fn variant(mut self, variant: VisualVariant) -> Self {
+        self.props.variant = variant;
+        self
+    }
+
+    /// Applies the primary accent fill variant (`VisualVariant::Accent`).
+    pub fn accent(mut self) -> Self {
+        self.props.variant = VisualVariant::Accent;
+        self
+    }
+
+    /// Applies the transparent hover-highlight variant (`VisualVariant::Subtle`).
+    pub fn subtle(mut self) -> Self {
+        self.props.variant = VisualVariant::Subtle;
+        self
+    }
+
+    /// Applies the outlined border variant (`VisualVariant::Outline`).
+    pub fn outline(mut self) -> Self {
+        self.props.variant = VisualVariant::Outline;
+        self
+    }
+
+    /// Enables a Fluent surface background fill for containers (`card`) or labels (`badge`).
+    pub fn card_surface(mut self) -> Self {
+        self.props.surface_fill = true;
+        self
+    }
+
     /// Attaches a click handler (for `Button`).
     pub fn on_click(mut self, handler: impl Fn() + 'static) -> Self {
         self.handlers.on_click = Some(Rc::new(handler));
@@ -297,8 +365,20 @@ impl ViewNode {
         let text_width = (self.props.text.chars().count() as f32 * 8.0).max(48.0);
         match self.kind {
             WidgetKind::Container => Size::ZERO,
-            WidgetKind::Label => Size::new(text_width, 24.0),
-            WidgetKind::Button => Size::new((text_width + 24.0).max(88.0), 34.0),
+            WidgetKind::Label => {
+                if self.props.surface_fill {
+                    Size::new((text_width + 20.0).max(56.0), 26.0)
+                } else {
+                    Size::new(text_width, 24.0)
+                }
+            }
+            WidgetKind::Button => match self.props.corner_style {
+                CornerStyle::Circle => Size::new(36.0, 36.0),
+                CornerStyle::Pill => Size::new((text_width + 34.0).max(92.0), 36.0),
+                CornerStyle::Rounded(_) | CornerStyle::Sharp => {
+                    Size::new((text_width + 24.0).max(88.0), 34.0)
+                }
+            },
             WidgetKind::TextInput => Size::new(180.0, 34.0),
             WidgetKind::Checkbox => Size::new((text_width + 28.0).max(100.0), 28.0),
             WidgetKind::ListView => {
@@ -332,6 +412,11 @@ pub fn h_stack() -> ViewNode {
     node
 }
 
+/// Rounded Fluent surface card container (`v_stack` with 12 DIP radius and 16 DIP padding).
+pub fn card() -> ViewNode {
+    v_stack().rounded(12).card_surface().padding(16.0)
+}
+
 /// Native static text label (`STATIC`).
 pub fn label(text: impl Into<String>) -> ViewNode {
     let mut node = ViewNode::new(WidgetKind::Label);
@@ -339,17 +424,34 @@ pub fn label(text: impl Into<String>) -> ViewNode {
     node
 }
 
-/// Native push button (`BUTTON`).
+/// Pill-shaped status badge backed by a surface-filled label.
+pub fn badge(text: impl Into<String>) -> ViewNode {
+    label(text).pill().card_surface()
+}
+
+/// Native push button (`BUTTON`) with modern 6 DIP rounded corners by default.
 pub fn button(text: impl Into<String>) -> ViewNode {
     let mut node = ViewNode::new(WidgetKind::Button);
     node.props.text = text.into();
+    node.props.corner_style = CornerStyle::Rounded(6);
     node
+}
+
+/// Capsule / pill-shaped push button.
+pub fn pill_button(text: impl Into<String>) -> ViewNode {
+    button(text).pill()
+}
+
+/// Circular push button with a fixed DIP diameter.
+pub fn circle_button(text: impl Into<String>, diameter_dip: f32) -> ViewNode {
+    button(text).circle(diameter_dip)
 }
 
 /// Native IME-enabled text edit control (`EDIT`).
 pub fn text_input(value: impl Into<String>) -> ViewNode {
     let mut node = ViewNode::new(WidgetKind::TextInput);
     node.props.text = value.into();
+    node.props.corner_style = CornerStyle::Rounded(6);
     node
 }
 
@@ -358,6 +460,7 @@ pub fn checkbox(label: impl Into<String>, checked: bool) -> ViewNode {
     let mut node = ViewNode::new(WidgetKind::Checkbox);
     node.props.text = label.into();
     node.props.checked = checked;
+    node.props.corner_style = CornerStyle::Rounded(5);
     node
 }
 

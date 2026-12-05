@@ -118,6 +118,28 @@ fn main() -> Result<(), BackendError> {
 
 ---
 
+## モダンな丸形デザイン・Fluent バリアント
+
+`button` はデフォルトで 6 DIP の角丸が適用され、用途に応じてピル型・正円型・角丸カード・ピルバッジを宣言的に組み合わせることができます。Windows 上では純粋 Rust の SDF（符号付き距離場）ラスタライザと `CreateDIBSection` により、ジャギーのない滑らかな輪郭とホバー／押下エフェクトを描画します。
+
+```rust
+use amaterasu::prelude::*;
+
+let ui = card() // 12 DIP 角丸の Fluent サーフェスカード
+    .gap(12.0)
+    .child(badge("Ready").accent()) // ピル型ステータスバッジ
+    .child(
+        h_stack()
+            .gap(8.0)
+            .child(circle_button("▶", 40.0).accent()) // 正円ボタン
+            .child(pill_button("Generate").accent())   // カプセル型ボタン
+            .child(pill_button("0.75x").subtle())      // ホバー時ハイライト
+            .child(button("Cancel").rounded(8).outline()),
+    );
+```
+
+---
+
 ## ビルド・テストコマンド
 
 ```bash
@@ -133,6 +155,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo run --example counter
 cargo run --example todo_app
 cargo run --example headless_test_demo
+cargo run --example modern_rounded
 ```
 
 ---
